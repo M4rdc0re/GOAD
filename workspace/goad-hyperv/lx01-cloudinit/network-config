@@ -1,0 +1,16 @@
+version: 2
+ethernets:
+  domain0:
+    match:
+      macaddress: "00:15:5d:57:01:32"
+    addresses:
+      - 192.168.57.32/24
+    nameservers:
+      addresses:
+        - 192.168.57.10
+  nat0:
+    match:
+      macaddress: "00:15:5d:57:02:32"
+    dhcp4: true
+    dhcp4-overrides:
+      use-dns: false

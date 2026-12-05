@@ -1,0 +1,43 @@
+#cloud-config
+hostname: dragonstone
+manage_etc_hosts: false
+ssh_pwauth: true
+users:
+  - name: vagrant
+    plain_text_passwd: vagrant
+    lock_passwd: false
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    groups: sudo
+write_files:
+  - path: /etc/ssh/sshd_config.d/99-keepalive.conf
+    permissions: '0644'
+    content: |
+      ClientAliveInterval 60
+      ClientAliveCountMax 3
+  - path: /etc/sysctl.d/99-swappiness.conf
+    permissions: '0644'
+    content: |
+      vm.swappiness=10
+runcmd:
+  - rm -f /etc/ssh/sshd_config.d/60-cloudimg-settings.conf
+  - sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+  - |
+    cat << 'EOF' >> /etc/hosts
+    # GOAD lab hosts (evita timeouts PTR contra DC01)
+    192.168.57.10 kingslanding.sevenkingdoms.local kingslanding sevenkingdoms.local
+    192.168.57.11 winterfell.north.sevenkingdoms.local winterfell north.sevenkingdoms.local
+    192.168.57.12 meereen.essos.local meereen essos.local
+    192.168.57.32 dragonstone.sevenkingdoms.local dragonstone
+    192.168.57.1  goad-host.local goad-host
+    EOF
+  - |
+    if [ ! -f /swapfile ]; then
+      fallocate -l 1G /swapfile
+      chmod 600 /swapfile
+      mkswap /swapfile
+      swapon /swapfile
+      echo '/swapfile none swap sw 0 0' >> /etc/fstab
+      sysctl -p /etc/sysctl.d/99-swappiness.conf || true
+    fi
+  - systemctl restart ssh

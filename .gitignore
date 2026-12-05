@@ -31,6 +31,9 @@ ad/*/providers/*/extensions/*.rb
 __pycache__/
 *.pyc
 workspace/*
+!workspace/goad-hyperv/
+hyperv-vms/
+uv.lock
 todo.md
 next_extensions/
 /extensions/exchange/ansible/iso/resources/iso/*.ISO
