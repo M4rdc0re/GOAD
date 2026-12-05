@@ -103,7 +103,7 @@ $vms | ForEach-Object { Checkpoint-VM -Name $_ -SnapshotName "GOAD-Clean" }
 | 2 | **NICs intercambiadas (`Ethernet` ↔ `Ethernet 2`) en DC03 e IPs NAT en AD DNS** | Windows asignaba nombres arbitrarios al detectar 2 NICs y registraba la IP `172.x` de `Default Switch` en DNS, rompiendo `ad-trusts.yml`. | `deploy_goad_full.ps1` identifica cada NIC por MAC exacta, la renombra a `Ethernet` (dominio) y `Ethernet 2` (NAT), y fija `RegisterThisConnectionsAddress = $false` en `Ethernet 2`. |
 | 3 | **Cuelgues de SSH de 31 s a 92 s en `LX01`** | DC01 carece de zona inversa y tarda ~4,5 s en devolver `SERVFAIL` a cada PTR; `/etc/resolv.conf` tenía `192.168.57.10` duplicado (`netplan` + `resolved.conf`); `cloud-init` (`manage_etc_hosts: true`) borraba `/etc/hosts` al reiniciar; cada 15 min SSSD (`sssd_be`, monohilo) ejecutaba 2 `getnameinfo()` síncronos en `SASL: GSSAPI client step 1` bloqueando toda autenticación SSH ~31–92 s. | `lx01-cloudinit/user-data` fija `manage_etc_hosts: false` y pre-siembra `/etc/hosts`. `fix_lx01_post_provision.sh` (ejecutado por `provision_lx01.sh`) configura `rdns = false`, `dns_canonicalize_hostname = false` y `udp_preference_limit = 0` en `/etc/krb5.conf`; `ldap_sasl_canonicalize = false`, `dyndns_update = False`, `ad_gpo_access_control = permissive` y `timeout = 30` en `/etc/sssd/sssd.conf`; añade los DCs a `/etc/hosts` y `hosts.debian.tmpl`; y elimina el `DNS=` duplicado en `/etc/systemd/resolved.conf`. |
 | 4 | **Errores continuos de sockets SSSD en `journalctl`** | `sssd.conf` definía `services = nss, pam` mientras `systemd` intentaba activar por socket `sssd-pam.socket`, `sssd-pam-priv.socket` y `sssd-nss.socket`. | `fix_lx01_post_provision.sh` deshabilita y resetea esos 3 sockets. |
-| 5 | **Ballooning agresivo a ~509 MB sin swap en `LX01`** | Dynamic Memory de Hyper-V reducía la RAM de `LX01` al mínimo (512 MB) con 0 swap (`hv_balloon: Balloon floor reached`). | `deploy_goad_full.ps1` fija RAM estática (1024 MB, `-DynamicMemory:$false`) y 2 vCPU; `user-data` y `fix_lx01_post_provision.sh` crean `/swapfile` de 1 GB con `vm.swappiness=10`. |
+| 5 | **Ballooning agresivo a ~509 MB sin swap en `LX01`** | Dynamic Memory de Hyper-V reducía la RAM de `LX01` al mínimo (512 MB) con 0 swap (`hv_balloon: Balloon floor reached`). | `deploy_goad_full.ps1` fija RAM estática (1024 MB con `-StaticMemory` y `Set-VMMemory -DynamicMemoryEnabled $false`) y 2 vCPU; `user-data` y `fix_lx01_post_provision.sh` crean `/swapfile` de 1 GB con `vm.swappiness=10`. |
 | 6 | **Cortes/cuelgues en sesiones SSH inactivas** | `ClientAliveInterval` estaba a `0` en `sshd_config`. | `user-data` y `fix_lx01_post_provision.sh` crean `/etc/ssh/sshd_config.d/99-keepalive.conf` con `ClientAliveInterval 60` y `ClientAliveCountMax 3`. |
 
 ---
@@ -120,3 +120,23 @@ $vms | ForEach-Object { Checkpoint-VM -Name $_ -SnapshotName "GOAD-Clean" }
   - `lx01-cloudinit/` — `user-data`, `meta-data`, `network-config` para `seed.iso`.
 - **Scripts históricos (mantenidos solo como referencia):**
   - `deploy_goad_expand.ps1`, `deploy_lx01.ps1`, `fix_dc03_nics.ps1` (ya absorbidos por `deploy_goad_full.ps1`).
+
+---
+
+## 6. Licencias de evaluación de Windows (180 días y `slmgr /rearm`)
+
+- **Al regenerar desde 0:** `D:\GOAD\hyperv-vms\base\win2019-base.vhdx` está marcada como solo lectura y fue preparada con Sysprep (`<SkipRearm>0</SkipRearm>`). Cada vez que despliegas VMs nuevas con discos diferenciales y salida a Internet por `Default Switch`, Windows Server 2019 Evaluation activa automáticamente un periodo limpio de **180 días** con **5 rearms** disponibles.
+- **Extender 180 días sin regenerar el laboratorio (hasta 5 veces más, ~3 años en total):**
+
+  Comprobar días y rearms restantes desde WSL:
+  ```bash
+  source ~/.goad/.venv/bin/activate
+  ansible -i /mnt/d/GOAD/ad/GOAD/data/inventory -i /mnt/d/GOAD/workspace/goad-hyperv/inventory -i /mnt/d/GOAD/globalsettings.ini domain -m ansible.windows.win_shell -a "cscript //nologo C:\Windows\System32\slmgr.vbs /dli"
+  ```
+
+  Renovar otros 180 días y reiniciar las 5 VMs Windows:
+  ```bash
+  source ~/.goad/.venv/bin/activate
+  ansible -i /mnt/d/GOAD/ad/GOAD/data/inventory -i /mnt/d/GOAD/workspace/goad-hyperv/inventory -i /mnt/d/GOAD/globalsettings.ini domain -m ansible.windows.win_shell -a "slmgr /rearm"
+  ansible -i /mnt/d/GOAD/ad/GOAD/data/inventory -i /mnt/d/GOAD/workspace/goad-hyperv/inventory -i /mnt/d/GOAD/globalsettings.ini domain -m ansible.windows.win_reboot
+  ```
