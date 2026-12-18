@@ -2,7 +2,7 @@
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GOAD_ROOT="/mnt/d/GOAD"
+GOAD_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 ANSIBLE_DIR="${GOAD_ROOT}/ansible"
 VENV_ACTIVATE="${HOME}/.goad/.venv/bin/activate"
 

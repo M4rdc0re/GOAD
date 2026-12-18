@@ -6,7 +6,7 @@ set -euo pipefail
 #   bash /mnt/d/GOAD/workspace/goad-hyperv/prepare_lx01_media.sh [--force-disk]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GOAD_ROOT="/mnt/d/GOAD"
+GOAD_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 BASE_DIR="${GOAD_ROOT}/hyperv-vms/base"
 LX01_DIR="${GOAD_ROOT}/hyperv-vms/GOAD-LX01"
 CLOUDINIT_DIR="${SCRIPT_DIR}/lx01-cloudinit"

@@ -36,16 +36,17 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     exit 1
 }
 
+$GoadRoot     = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $SwitchName   = "GOAD-Switch"
 $NatSwitch    = "Default Switch"
 $NatName      = "GOAD-NAT"
 $SubnetPrefix = "192.168.57"
 $GatewayIP    = "$SubnetPrefix.1"
 $SubnetCIDR   = "$SubnetPrefix.0/24"
-$VmRootPath   = "D:\GOAD\hyperv-vms"
+$VmRootPath   = Join-Path $GoadRoot "hyperv-vms"
 $BaseVhd      = Join-Path $VmRootPath "base\win2019-base.vhd"
 $BaseVhdx     = Join-Path $VmRootPath "base\win2019-base.vhdx"
-$WinRmScript  = "D:\GOAD\vagrant\ConfigureRemotingForAnsible.ps1"
+$WinRmScript  = Join-Path $GoadRoot "vagrant\ConfigureRemotingForAnsible.ps1"
 
 $Lx01Name     = "GOAD-LX01"
 $Lx01Dir      = Join-Path $VmRootPath $Lx01Name

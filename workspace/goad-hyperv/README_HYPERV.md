@@ -1,15 +1,39 @@
 # GOAD Completo + LX01 en Hyper-V (Runbook de Regeneración desde 0)
 
-Ahora `hyperv` está integrado como **proveedor nativo en `goad.py`** (soportando `GOAD`, `GOAD-Light`, `GOAD-Mini` y las extensiones `lx01` y `exchange`, con `set_ip_range` dinámico). También se mantienen en esta carpeta los scripts standalone equivalentes.
+`hyperv` está integrado como **proveedor nativo en `goad.py`** (soportando `GOAD`, `GOAD-Light`, `GOAD-Mini` y las extensiones `lx01` y `exchange`, con `set_ip_range` dinámico, rutas relativas al proyecto y **descarga automática de las imágenes base** `win2019-base.vhdx` y `ubuntu-22.04-cloudimg.img`).
 
-### Opción recomendada: flujo nativo desde `goad.py` (en WSL abierto como Administrador)
+---
 
-```bash
-cd /mnt/d/GOAD
-source ~/.goad/.venv/bin/activate
-python3 goad.py
+## 0. Instalación en un ordenador nuevo (desde cero absoluto)
+
+Si partes en un **PC Windows nuevo** sin ningún archivo previo de este equipo:
+
+### A. Activar Hyper-V y WSL2 (PowerShell como Administrador + reiniciar)
+```powershell
+Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All -NoRestart
+Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-Management-PowerShell -All -NoRestart
+wsl --install -d Ubuntu
 ```
+*(Reinicia Windows cuando termine y crea tu usuario de WSL al primer arranque.)*
 
+### B. Instalar dependencias en WSL y clonar el repo (abre tu terminal de WSL **como Administrador**)
+```bash
+sudo apt update && sudo apt install -y git python3 python3-venv python3-pip qemu-utils genisoimage sshpass curl tar
+git clone https://github.com/M4rdc0re/GOAD.git /mnt/c/GOAD
+cd /mnt/c/GOAD
+```
+*(Puedes clonarlo en `/mnt/c/GOAD`, `/mnt/d/GOAD` o cualquier otra ruta en disco Windows: todas las rutas de `hyperv` se calculan dinámicamente.)*
+
+### C. Preparar el entorno Python/Ansible y verificar requisitos
+```bash
+./goad.sh -t check -l GOAD -p hyperv
+```
+La primera vez `./goad.sh` crea automáticamente `~/.goad/.venv`, instala Ansible y sus colecciones Galaxy, y genera `~/.goad/goad.ini` con la sección `[hyperv]` apuntando a tu carpeta del proyecto.
+
+### D. Desplegar GOAD completo + `LX01` desde `goad.py`
+```bash
+./goad.sh
+```
 Dentro de la consola interactiva de `goad.py`:
 ```text
 set_lab GOAD
@@ -19,13 +43,16 @@ set_extensions lx01
 check
 install
 ```
-*(O en una sola línea CLI: `python3 goad.py -t install -l GOAD -p hyperv -ip 192.168.57 -m local -e lx01`.)*
+*(O en una sola línea CLI: `./goad.sh -t install -l GOAD -p hyperv -ip 192.168.57 -m local -e lx01`.)*
+
+Durante `install`, `HypervProvider` se encarga automáticamente de:
+1. Descargar y convertir `win2019-base.vhdx` (box oficial `StefanScherer/windows_2019` `2020.02.12` Hyper-V, ~6 GB) si aún no existe en `<proyecto>\hyperv-vms\base\`.
+2. Descargar `ubuntu-22.04-cloudimg.img` y generar `GOAD-LX01.vhdx` + `seed.iso` si `lx01` está habilitada.
+3. Crear el switch interno, desplegar todas las VMs con RAM estática y 2 NICs normalizadas por MAC, habilitar WinRM/SSH y ejecutar todo el aprovisionamiento de Ansible (incluidos los parches anti-cuelgues de `LX01`).
 
 Comandos de gestión soportados nativamente por `hyperv` en `goad.py`: `check`, `install`, `provide`, `provision_lab`, `install_extension`, `status`, `start`, `stop`, `start_vm <key>`, `stop_vm <key>`, `snapshot`, `reset`, `destroy`, `delete`.
 
----
-
-> **Nota sobre discos base:** la carpeta `hyperv-vms/` está excluida de Git por tamaño (`.vhdx`/`.img`/`.iso`). Al clonar este repositorio en otro equipo solo necesitarás volver a colocar `D:\GOAD\hyperv-vms\base\win2019-base.vhdx` (`ubuntu-22.04-cloudimg.img` se descarga sola con `prepare_lx01_media.sh` o automáticamente desde `HypervProvider`).
+> **Nota sobre discos base:** la carpeta `hyperv-vms/` está excluida de Git por tamaño (`.vhdx`/`.img`/`.iso`). En un equipo nuevo se descargan automáticamente en el primer `install` (o puedes copiar `win2019-base.vhdx` manualmente en `<proyecto>\hyperv-vms\base\` para ahorrar la descarga).
 
 ---
 
@@ -57,10 +84,10 @@ Para completar la instalación desde cero sin errores necesitas:
    - Windows 10/11 Pro, Enterprise o Education con la característica **Hyper-V** y **Herramientas de administración de Hyper-V (módulo PowerShell)** habilitadas, además del switch **`Default Switch`** activo.
    - **Privilegios de Administrador:** abrir la terminal de **WSL** (para `goad.py`) o **PowerShell** como Administrador para crear switches, VMs y usar PowerShell Direct.
    - **Conexión a Internet** durante el despliegue (descarga de dependencias de GOAD, `apt` en `LX01` y activación de la evaluación de 180 días de Windows Server).
-3. **Imágenes base en `D:\GOAD\hyperv-vms\base\`:**
-   - `win2019-base.vhdx` (**obligatoria**): imagen base Windows Server 2019 con Sysprep (`<SkipRearm>0</SkipRearm>`) y cuenta administradora local `vagrant` / `vagrant` (p. ej. obtenida de la box `StefanScherer/windows_2019` y convertida a VHDX con `Convert-VHD`).
+3. **Imágenes base en `<proyecto>\hyperv-vms\base\` (descarga automática):**
+   - `win2019-base.vhdx`: si no existe, `HypervProvider` la descarga y convierte automáticamente desde `StefanScherer/windows_2019` (`2020.02.12`, Hyper-V) al ejecutar `install` (en modo standalone puedes prepararla con `bash workspace/goad-hyperv/prepare_win2019_base.sh`).
    - `ubuntu-22.04-cloudimg.img` *(solo para `lx01`)*: si falta, tanto `HypervProvider` como `prepare_lx01_media.sh` la descargan automáticamente.
-   - *(Si usas otra ruta distinta de `D:\GOAD\hyperv-vms`, ajústala en la sección `[hyperv]` de `~/.goad/goad.ini`: `vm_root_path`, `win2019_base_vhdx`, `ubuntu_base_img` y `nat_switch`.)*
+   - *(Puedes personalizar las rutas o `win2019_box_url` en la sección `[hyperv]` de `~/.goad/goad.ini`.)*
 4. **WSL2 (Kali o Ubuntu) con utilidades y entorno Ansible:**
    - Paquetes del sistema en WSL:
      ```bash
@@ -150,6 +177,7 @@ $vms | ForEach-Object { Checkpoint-VM -Name $_ -SnapshotName "GOAD-Clean" }
 
 - **Flujo principal (usar estos para regenerar de 0):**
   - `deploy_goad_full.ps1` — Despliegue Hyper-V unificado de las 6 VMs.
+  - `prepare_win2019_base.sh` — Descarga y convierte `win2019-base.vhdx` desde cero (si usas el flujo standalone).
   - `prepare_lx01_media.sh` — Genera `GOAD-LX01.vhdx` y `seed.iso`.
   - `provision.sh` — Aprovisiona las 5 VMs Windows con Ansible.
   - `provision_lx01.sh` — Aprovisiona `GOAD-LX01` con Ansible y aplica `fix_lx01_post_provision.sh`.

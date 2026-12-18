@@ -1,4 +1,5 @@
 import configparser
+import subprocess
 from goad.goadpath import GoadPath
 from goad.utils import *
 from goad.log import Log
@@ -81,12 +82,23 @@ class Config:
         config.set('vmware_esxi', 'esxi_datastore', 'datastore1')
 
         config.add_section('hyperv')
-        config.set('hyperv', 'vm_root_path', 'D:\\GOAD\\hyperv-vms')
-        config.set('hyperv', 'win2019_base_vhdx', 'D:\\GOAD\\hyperv-vms\\base\\win2019-base.vhdx')
-        config.set('hyperv', 'ubuntu_base_img', 'D:\\GOAD\\hyperv-vms\\base\\ubuntu-22.04-cloudimg.img')
+        vm_root = self._default_hyperv_root()
+        config.set('hyperv', 'vm_root_path', vm_root)
+        config.set('hyperv', 'win2019_base_vhdx', f'{vm_root}\\base\\win2019-base.vhdx')
+        config.set('hyperv', 'ubuntu_base_img', f'{vm_root}\\base\\ubuntu-22.04-cloudimg.img')
+        config.set('hyperv', 'win2019_box_url', 'https://app.vagrantup.com/StefanScherer/boxes/windows_2019/versions/2020.02.12/providers/hyperv.box')
         config.set('hyperv', 'nat_switch', 'Default Switch')
         config.write(cfgfile)
         cfgfile.close()
+
+    @staticmethod
+    def _default_hyperv_root():
+        raw_root = os.path.join(GoadPath.get_project_path(), 'hyperv-vms')
+        if Utils.is_wsl():
+            res = subprocess.run(['wslpath', '-w', raw_root], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.strip()
+        return raw_root
 
     def merge_config(self, args):
         """

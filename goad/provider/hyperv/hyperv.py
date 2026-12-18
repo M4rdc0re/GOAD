@@ -2,9 +2,20 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
+from goad.goadpath import GoadPath
 from goad.provider.provider import Provider
 from goad.log import Log
 from goad.utils import *
+
+DEFAULT_WIN2019_BOX_URL = (
+    'https://app.vagrantup.com/StefanScherer/boxes/windows_2019/'
+    'versions/2020.02.12/providers/hyperv.box'
+)
+DEFAULT_UBUNTU_IMG_URL = (
+    'https://cloud-images.ubuntu.com/jammy/current/'
+    'jammy-server-cloudimg-amd64.img'
+)
 
 
 class HypervProvider(Provider):
@@ -25,9 +36,91 @@ class HypervProvider(Provider):
     def _to_local_path(self, win_path):
         if Utils.is_wsl():
             res = subprocess.run(['wslpath', '-u', str(win_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            if res.returncode == 0:
+            if res.returncode == 0 and res.stdout.strip():
                 return res.stdout.strip()
         return str(win_path)
+
+    def _default_win_base_local(self):
+        return os.path.join(GoadPath.get_project_path(), 'hyperv-vms', 'base', 'win2019-base.vhdx')
+
+    def _prepare_windows_base(self):
+        vms_file = self._vms_json_path()
+        if not os.path.isfile(vms_file):
+            return True
+
+        with open(vms_file, 'r', encoding='utf-8') as f:
+            spec = json.load(f)
+
+        win_vms = [v for v in spec.get('vms', []) if v.get('os') == 'windows']
+        if not win_vms:
+            return True
+
+        win_base_local = self._to_local_path(spec['win2019_base_vhdx'])
+        if os.path.isfile(win_base_local):
+            Log.success(f'Windows base VHDX ready: {win_base_local}')
+            return True
+
+        box_url = spec.get('win2019_box_url') or self.config.get_value(
+            'hyperv', 'win2019_box_url', fallback=DEFAULT_WIN2019_BOX_URL
+        )
+        base_dir = os.path.dirname(win_base_local)
+        os.makedirs(base_dir, exist_ok=True)
+
+        if not shutil.which('curl') or not shutil.which('tar'):
+            Log.error('curl and tar are required to download/extract win2019-base.vhdx automatically.')
+            return False
+
+        box_path = os.path.join(base_dir, 'win2019-hyperv.box')
+        Log.info(f'Windows base VHDX not found. Downloading StefanScherer/windows_2019 Hyper-V box (~6 GB)...')
+        Log.info(f'Source URL: {box_url}')
+        dl = subprocess.run(['curl', '-fL', '-C', '-', box_url, '-o', box_path])
+        if dl.returncode != 0:
+            Log.error('Failed to download Windows Server 2019 Hyper-V box')
+            return False
+
+        extract_dir = tempfile.mkdtemp(prefix='win2019_extract_', dir=base_dir)
+        try:
+            Log.info('Extracting disk image from vagrant .box archive...')
+            ext = subprocess.run(['tar', '-xf', box_path, '-C', extract_dir])
+            if ext.returncode != 0:
+                Log.error('Failed to extract win2019-hyperv.box')
+                return False
+
+            disk_file = None
+            for root, _, files in os.walk(extract_dir):
+                for fname in files:
+                    lower = fname.lower()
+                    if lower.endswith('.vhdx') or lower.endswith('.vhd'):
+                        disk_file = os.path.join(root, fname)
+                        break
+                if disk_file:
+                    break
+
+            if not disk_file:
+                Log.error('No .vhd or .vhdx disk found inside the downloaded box archive')
+                return False
+
+            if disk_file.lower().endswith('.vhdx'):
+                Log.info(f'Moving extracted VHDX to {win_base_local}...')
+                shutil.move(disk_file, win_base_local)
+            else:
+                qemu_img = shutil.which('qemu-img')
+                if qemu_img:
+                    Log.info(f'Converting {os.path.basename(disk_file)} -> {win_base_local} (dynamic VHDX)...')
+                    conv = subprocess.run([qemu_img, 'convert', '-O', 'vhdx', '-o', 'subformat=dynamic', disk_file, win_base_local])
+                    if conv.returncode != 0:
+                        Log.error('qemu-img convert failed for Windows Server 2019 base disk')
+                        return False
+                else:
+                    Log.error('Missing qemu-img to convert .vhd -> .vhdx. Install with: sudo apt install -y qemu-utils')
+                    return False
+
+            Log.success(f'Windows base VHDX prepared: {win_base_local}')
+            return True
+        finally:
+            shutil.rmtree(extract_dir, ignore_errors=True)
+            if os.path.isfile(box_path):
+                os.remove(box_path)
 
     def _prepare_linux_media(self):
         vms_file = self._vms_json_path()
@@ -59,9 +152,8 @@ class HypervProvider(Provider):
         os.makedirs(os.path.dirname(ubuntu_img_local), exist_ok=True)
 
         if not os.path.isfile(ubuntu_img_local):
-            ubuntu_url = 'https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img'
             Log.info(f'Downloading Ubuntu 22.04 cloud image to {ubuntu_img_local}...')
-            dl = subprocess.run(['curl', '-fL', ubuntu_url, '-o', ubuntu_img_local])
+            dl = subprocess.run(['curl', '-fL', '-C', '-', DEFAULT_UBUNTU_IMG_URL, '-o', ubuntu_img_local])
             if dl.returncode != 0:
                 Log.error('Failed to download Ubuntu 22.04 cloud image')
                 return False
@@ -108,24 +200,33 @@ class HypervProvider(Provider):
             self.command.check_hyperv(),
             self.command.check_ansible(),
         ]
-        win_base = self.config.get_value('hyperv', 'win2019_base_vhdx', fallback='D:\\GOAD\\hyperv-vms\\base\\win2019-base.vhdx')
-        win_base_local = self._to_local_path(win_base)
+        win_base_cfg = self.config.get_value('hyperv', 'win2019_base_vhdx', fallback=None)
+        win_base_local = self._to_local_path(win_base_cfg) if win_base_cfg else self._default_win_base_local()
         if os.path.isfile(win_base_local):
-            Log.success(f'Windows base VHDX found: {win_base}')
-            checks.append(True)
+            Log.success(f'Windows base VHDX found: {win_base_local}')
         else:
-            Log.error(f'Windows base VHDX not found: {win_base}')
-            checks.append(False)
+            Log.warning(
+                f'Windows base VHDX not found at {win_base_local}. '
+                'It will be downloaded and converted automatically during install.'
+            )
 
         if Utils.is_wsl():
-            for tool in ('qemu-img', 'genisoimage', 'sshpass'):
+            for tool in ('curl', 'tar', 'qemu-img'):
                 if shutil.which(tool):
                     Log.success(f'{tool} found in PATH')
                 else:
-                    Log.warning(f'{tool} not found in PATH (needed if enabling Linux extensions like lx01)')
+                    Log.error(f'{tool} not found in PATH (install with: sudo apt install -y curl tar qemu-utils)')
+                    checks.append(False)
+            for tool in ('genisoimage', 'sshpass'):
+                if shutil.which(tool):
+                    Log.success(f'{tool} found in PATH')
+                else:
+                    Log.warning(f'{tool} not found in PATH (needed for Linux extensions like lx01)')
         return all(checks)
 
     def install(self):
+        if not self._prepare_windows_base():
+            return False
         if not self._prepare_linux_media():
             return False
         return self.command.run_powershell_script(self._script_path(), ['-Action', 'install'], self.path)

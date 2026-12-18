@@ -378,6 +378,7 @@ class LabInstance:
         default_vm_root = self._to_win_path(os.path.join(GoadPath.get_project_path(), 'hyperv-vms'))
         default_win_base = default_vm_root.rstrip('\\') + '\\base\\win2019-base.vhdx'
         default_ubuntu_base = default_vm_root.rstrip('\\') + '\\base\\ubuntu-22.04-cloudimg.img'
+        default_win2019_url = 'https://app.vagrantup.com/StefanScherer/boxes/windows_2019/versions/2020.02.12/providers/hyperv.box'
         winrm_script = self._to_win_path(os.path.join(GoadPath.get_project_path(), 'vagrant', 'ConfigureRemotingForAnsible.ps1'))
 
         spec = {
@@ -387,6 +388,7 @@ class LabInstance:
             'vm_root_path': self.config.get_value('hyperv', 'vm_root_path', fallback=default_vm_root),
             'win2019_base_vhdx': self.config.get_value('hyperv', 'win2019_base_vhdx', fallback=default_win_base),
             'ubuntu_base_img': self.config.get_value('hyperv', 'ubuntu_base_img', fallback=default_ubuntu_base),
+            'win2019_box_url': self.config.get_value('hyperv', 'win2019_box_url', fallback=default_win2019_url),
             'nat_switch': self.config.get_value('hyperv', 'nat_switch', fallback='Default Switch'),
             'winrm_script': winrm_script,
             'vms': vms,
