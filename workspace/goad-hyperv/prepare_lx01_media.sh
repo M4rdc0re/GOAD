@@ -47,9 +47,15 @@ fi
 
 if [ "${FORCE_DISK}" = true ] || [ ! -f "${LX01_VHDX}" ]; then
   echo "[*] Creating ${LX01_VHDX} (20G dynamic) from ${BASE_IMG}..."
-  rm -f "${LX01_VHDX}"
-  qemu-img convert -f qcow2 -O vhdx -o subformat=dynamic "${BASE_IMG}" "${LX01_VHDX}"
-  qemu-img resize "${LX01_VHDX}" 20G
+  TMP_QCOW2="${LX01_DIR}/.GOAD-LX01.tmp.qcow2"
+  TMP_VHDX="${LX01_DIR}/.GOAD-LX01.tmp.vhdx"
+  trap 'rm -f "${TMP_QCOW2}" "${TMP_VHDX}"' EXIT
+  rm -f "${LX01_VHDX}" "${TMP_QCOW2}" "${TMP_VHDX}"
+  qemu-img create -f qcow2 -F qcow2 -b "${BASE_IMG}" "${TMP_QCOW2}" 20G
+  qemu-img convert -f qcow2 -O vhdx -o subformat=dynamic "${TMP_QCOW2}" "${TMP_VHDX}"
+  mv -f "${TMP_VHDX}" "${LX01_VHDX}"
+  rm -f "${TMP_QCOW2}"
+  trap - EXIT
   echo "[+] Disk ${LX01_VHDX} created."
 else
   echo "[=] Disk ${LX01_VHDX} already exists (use --force-disk to regenerate)."

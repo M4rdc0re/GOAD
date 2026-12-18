@@ -171,14 +171,31 @@ class HypervProvider(Provider):
 
             if not os.path.isfile(vhdx_path):
                 Log.info(f'Creating {vhdx_path} ({disk_size}) from {ubuntu_img_local}...')
-                r1 = subprocess.run([qemu_img, 'convert', '-f', 'qcow2', '-O', 'vhdx', '-o', 'subformat=dynamic', ubuntu_img_local, vhdx_path])
-                if r1.returncode != 0:
-                    Log.error(f'qemu-img convert failed for {vm_name}')
-                    return False
-                r2 = subprocess.run([qemu_img, 'resize', vhdx_path, disk_size])
-                if r2.returncode != 0:
-                    Log.error(f'qemu-img resize failed for {vm_name}')
-                    return False
+                tmp_qcow2 = os.path.join(vm_dir, f'.{vm_name}.tmp.qcow2')
+                tmp_vhdx = os.path.join(vm_dir, f'.{vm_name}.tmp.vhdx')
+                try:
+                    for tmp_file in (tmp_qcow2, tmp_vhdx):
+                        if os.path.isfile(tmp_file):
+                            os.remove(tmp_file)
+                    r1 = subprocess.run([
+                        qemu_img, 'create', '-f', 'qcow2', '-F', 'qcow2',
+                        '-b', ubuntu_img_local, tmp_qcow2, disk_size
+                    ])
+                    if r1.returncode != 0:
+                        Log.error(f'qemu-img create overlay failed for {vm_name}')
+                        return False
+                    r2 = subprocess.run([
+                        qemu_img, 'convert', '-f', 'qcow2', '-O', 'vhdx',
+                        '-o', 'subformat=dynamic', tmp_qcow2, tmp_vhdx
+                    ])
+                    if r2.returncode != 0:
+                        Log.error(f'qemu-img convert failed for {vm_name}')
+                        return False
+                    os.replace(tmp_vhdx, vhdx_path)
+                finally:
+                    for tmp_file in (tmp_qcow2, tmp_vhdx):
+                        if os.path.isfile(tmp_file):
+                            os.remove(tmp_file)
                 Log.success(f'Created Linux VHDX: {vhdx_path}')
 
             if os.path.isdir(cloudinit_dir):
