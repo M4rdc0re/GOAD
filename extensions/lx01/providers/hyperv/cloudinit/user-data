@@ -24,7 +24,7 @@ runcmd:
   - sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
   - |
     cat << 'EOF' >> /etc/hosts
-    # GOAD lab hosts (evita timeouts PTR contra DC01)
+    # GOAD lab hosts (prevents reverse DNS PTR timeouts against DC01)
     {{ip_range}}.10 kingslanding.sevenkingdoms.local kingslanding sevenkingdoms.local
     {{ip_range}}.11 winterfell.north.sevenkingdoms.local winterfell north.sevenkingdoms.local
     {{ip_range}}.12 meereen.essos.local meereen essos.local

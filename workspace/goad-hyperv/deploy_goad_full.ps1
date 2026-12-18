@@ -1,22 +1,22 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Despliegue unificado, idempotente y desde cero de GOAD completo + LX01 en Hyper-V (192.168.57.0/24).
+    Unified, idempotent, from-scratch deployment of full GOAD + LX01 on Hyper-V (192.168.57.0/24).
 .DESCRIPTION
-    Debe ejecutarse en PowerShell como Administrador.
-    Integra en un solo script todas las correcciones descubiertas durante el montaje:
-      - Red interna GOAD-Switch (192.168.57.0/24) + segundo adaptador NAT en 'Default Switch' desde el inicio
-        (evita conflicto de NetNat unico en Windows).
-      - Normalizacion determinista por MAC de los adaptadores en todas las VMs Windows:
-          'Ethernet'   = GOAD-Switch (IP estatica, sin puerta de enlace por defecto, RegisterDNS=$true)
-          'Ethernet 2' = Default Switch (DHCP con salida a Internet, RegisterDNS=$false)
-        Evita el intercambio Ethernet <-> Ethernet 2 (fallo detectado en DC03) y evita registrar IPs NAT en AD DNS.
-      - RAM estatica sin Dynamic Memory ni checkpoints automaticos (evita ballooning a 512 MB en LX01).
-      - Configuracion de WinRM HTTPS/HTTP por PowerShell Direct y validacion de TCP 5986 / TCP 22.
+    Must be run in PowerShell as Administrator.
+    Consolidates all Hyper-V deployment fixes in a single script:
+      - Internal switch GOAD-Switch (192.168.57.0/24) + second NAT adapter on 'Default Switch'
+        from initial VM creation (avoids Windows single-NetNat limitation).
+      - Deterministic MAC-based NIC normalization on all Windows VMs:
+          'Ethernet'   = GOAD-Switch (static IP, no default gateway, RegisterDNS=$true)
+          'Ethernet 2' = Default Switch (DHCP Internet route, RegisterDNS=$false)
+        Prevents swapped Ethernet <-> Ethernet 2 names and avoids registering NAT IPs in AD DNS.
+      - Static RAM (-StaticMemory / DynamicMemoryEnabled=$false) and no automatic checkpoints.
+      - WinRM HTTPS/HTTP configuration via PowerShell Direct and TCP 5986 / TCP 22 checks.
 .PARAMETER SkipLX01
-    Omite la creacion y arranque de GOAD-LX01.
+    Skips creating and starting GOAD-LX01.
 .PARAMETER TakePreProvisionCheckpoint
-    Toma un checkpoint 'GOAD-PreProvision' en todas las VMs al finalizar la verificacion inicial.
+    Takes a clean 'GOAD-PreProvision' checkpoint on all VMs after connectivity checks pass.
 #>
 [CmdletBinding()]
 param(
@@ -26,13 +26,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# 1. Comprobar privilegios de Administrador
+# 1. Check Administrator privileges
 $currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($currentIdentity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Host "[ERROR] Este script debe ejecutarse en PowerShell como Administrador." -ForegroundColor Red
-    Write-Host "Abre PowerShell como Administrador y ejecuta:" -ForegroundColor Yellow
-    Write-Host "  powershell -ExecutionPolicy Bypass -File D:\GOAD\workspace\goad-hyperv\deploy_goad_full.ps1" -ForegroundColor Cyan
+    Write-Host "[ERROR] This script must be run in PowerShell as Administrator." -ForegroundColor Red
+    Write-Host "Open PowerShell as Administrator and run:" -ForegroundColor Yellow
+    Write-Host "  powershell -ExecutionPolicy Bypass -File .\workspace\goad-hyperv\deploy_goad_full.ps1" -ForegroundColor Cyan
     exit 1
 }
 
@@ -55,23 +55,23 @@ $Lx01SeedIso  = Join-Path $Lx01Dir "seed.iso"
 $Lx01IP       = "$SubnetPrefix.32"
 
 if (-not (Test-Path $WinRmScript)) {
-    Write-Host "[ERROR] No se encuentra $WinRmScript" -ForegroundColor Red
+    Write-Host "[ERROR] WinRM setup script not found: $WinRmScript" -ForegroundColor Red
     exit 1
 }
 
 if (-not (Get-VMSwitch -Name $NatSwitch -ErrorAction SilentlyContinue)) {
-    Write-Host "[ERROR] No existe el switch '$NatSwitch' de Hyper-V." -ForegroundColor Red
+    Write-Host "[ERROR] Hyper-V switch '$NatSwitch' does not exist." -ForegroundColor Red
     exit 1
 }
 
-# 2. Switch interno GOAD-Switch y red 192.168.57.0/24
-Write-Host "`n[1/6] Configurando switch interno '$SwitchName' ($SubnetCIDR)..." -ForegroundColor Cyan
+# 2. Internal switch GOAD-Switch and 192.168.57.0/24 network
+Write-Host "`n[1/6] Configuring internal switch '$SwitchName' ($SubnetCIDR)..." -ForegroundColor Cyan
 $switch = Get-VMSwitch -Name $SwitchName -ErrorAction SilentlyContinue
 if (-not $switch) {
     $switch = New-VMSwitch -Name $SwitchName -SwitchType Internal
-    Write-Host "  [+] Switch '$SwitchName' creado." -ForegroundColor Green
+    Write-Host "  [+] Switch '$SwitchName' created." -ForegroundColor Green
 } else {
-    Write-Host "  [=] Switch '$SwitchName' ya existe." -ForegroundColor Gray
+    Write-Host "  [=] Switch '$SwitchName' already exists." -ForegroundColor Gray
 }
 
 $hostAdapterName = "vEthernet ($SwitchName)"
@@ -82,7 +82,7 @@ for ($i = 0; $i -lt 15; $i++) {
     Start-Sleep -Seconds 1
 }
 if (-not $adapter) {
-    Write-Host "[ERROR] No aparecio el adaptador de red '$hostAdapterName'." -ForegroundColor Red
+    Write-Host "[ERROR] Network adapter '$hostAdapterName' did not appear." -ForegroundColor Red
     exit 1
 }
 
@@ -92,34 +92,35 @@ if (-not $existingIP) {
     Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
         Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
     New-NetIPAddress -InterfaceIndex $adapter.ifIndex -IPAddress $GatewayIP -PrefixLength 24 | Out-Null
-    Write-Host "  [+] IP $GatewayIP/24 asignada a '$hostAdapterName'." -ForegroundColor Green
+    Write-Host "  [+] Assigned $GatewayIP/24 to '$hostAdapterName'." -ForegroundColor Green
 } else {
-    Write-Host "  [=] IP $GatewayIP/24 ya asignada a '$hostAdapterName'." -ForegroundColor Gray
+    Write-Host "  [=] $GatewayIP/24 already assigned to '$hostAdapterName'." -ForegroundColor Gray
 }
 
 $existingNats = Get-NetNat -ErrorAction SilentlyContinue
 $goadNat = $existingNats | Where-Object { $_.Name -eq $NatName }
 if ($goadNat) {
-    Write-Host "  [=] NetNat '$NatName' ya existe." -ForegroundColor Gray
+    Write-Host "  [=] NetNat '$NatName' already exists." -ForegroundColor Gray
 } elseif ($existingNats) {
-    Write-Host "  [=] Ya existe otro NetNat en Windows; las VMs saldran a Internet por '$NatSwitch'." -ForegroundColor Gray
+    Write-Host "  [=] Another NetNat already exists on Windows; VMs will use '$NatSwitch' for Internet." -ForegroundColor Gray
 } else {
     New-NetNat -Name $NatName -InternalIPInterfaceAddressPrefix $SubnetCIDR | Out-Null
-    Write-Host "  [+] NetNat '$NatName' ($SubnetCIDR) creado." -ForegroundColor Green
+    Write-Host "  [+] Created NetNat '$NatName' ($SubnetCIDR)." -ForegroundColor Green
 }
 
-# 3. Verificar disco base Windows Server 2019 VHDX
-Write-Host "`n[2/6] Preparando disco base Windows Server 2019 VHDX..." -ForegroundColor Cyan
+# 3. Verify Windows Server 2019 base VHDX
+Write-Host "`n[2/6] Preparing Windows Server 2019 base VHDX..." -ForegroundColor Cyan
 if (-not (Test-Path $BaseVhdx)) {
     if (-not (Test-Path $BaseVhd)) {
-        Write-Host "[ERROR] No se encuentra el disco base en $BaseVhdx ni $BaseVhd" -ForegroundColor Red
+        Write-Host "[ERROR] Base disk not found at $BaseVhdx or $BaseVhd" -ForegroundColor Red
+        Write-Host "Download it from WSL with: bash workspace/goad-hyperv/prepare_win2019_base.sh" -ForegroundColor Yellow
         exit 1
     }
-    Write-Host "  [*] Convirtiendo $BaseVhd -> $BaseVhdx (Dynamic)..." -ForegroundColor Yellow
+    Write-Host "  [*] Converting $BaseVhd -> $BaseVhdx (Dynamic)..." -ForegroundColor Yellow
     Convert-VHD -Path $BaseVhd -DestinationPath $BaseVhdx -VHDType Dynamic
-    Write-Host "  [+] Conversion completada." -ForegroundColor Green
+    Write-Host "  [+] Conversion complete." -ForegroundColor Green
 } else {
-    Write-Host "  [=] Disco base VHDX encontrado: $BaseVhdx" -ForegroundColor Gray
+    Write-Host "  [=] Base VHDX found: $BaseVhdx" -ForegroundColor Gray
 }
 
 $baseFile = Get-Item $BaseVhdx
@@ -127,8 +128,8 @@ if (-not $baseFile.IsReadOnly) {
     $baseFile.IsReadOnly = $true
 }
 
-# 4. Crear y arrancar las 5 VMs Windows de GOAD
-Write-Host "`n[3/6] Creando e iniciando las 5 VMs Windows de GOAD..." -ForegroundColor Cyan
+# 4. Create and start the 5 GOAD Windows VMs
+Write-Host "`n[3/6] Creating and starting the 5 GOAD Windows VMs..." -ForegroundColor Cyan
 $winVms = @(
     @{ Name = "GOAD-DC01";  MemoryMB = 3000; CPUs = 2; IP = "$SubnetPrefix.10"; DomMac = "00155D570110"; NatMac = "00155D570210" },
     @{ Name = "GOAD-DC02";  MemoryMB = 3000; CPUs = 2; IP = "$SubnetPrefix.11"; DomMac = "00155D570111"; NatMac = "00155D570211" },
@@ -159,28 +160,28 @@ foreach ($vmSpec in $winVms) {
         if ($guestSvc -and -not $guestSvc.Enabled) {
             Enable-VMIntegrationService -VMIntegrationService $guestSvc
         }
-        Write-Host "  [+] VM '$vmName' creada ($($vmSpec.CPUs) vCPU, $($vmSpec.MemoryMB) MB RAM estatica, 2 NICs)." -ForegroundColor Green
+        Write-Host "  [+] VM '$vmName' created ($($vmSpec.CPUs) vCPU, $($vmSpec.MemoryMB) MB static RAM, 2 NICs)." -ForegroundColor Green
     } else {
-        Write-Host "  [=] VM '$vmName' ya existe." -ForegroundColor Gray
+        Write-Host "  [=] VM '$vmName' already exists." -ForegroundColor Gray
         $natNic = Get-VMNetworkAdapter -VMName $vmName | Where-Object { $_.SwitchName -eq $NatSwitch }
         if (-not $natNic) {
             if ($vm.State -ne "Off") { Stop-VM -Name $vmName -Force }
             Add-VMNetworkAdapter -VMName $vmName -SwitchName $NatSwitch -Name "NAT" -StaticMacAddress $vmSpec.NatMac
-            Write-Host "  [+] Adaptador 'NAT' agregado a '$vmName'." -ForegroundColor Green
+            Write-Host "  [+] Added 'NAT' adapter to '$vmName'." -ForegroundColor Green
         }
     }
 
     $vm = Get-VM -Name $vmName
     if ($vm.State -ne "Running") {
         Start-VM -Name $vmName
-        Write-Host "  [+] VM '$vmName' iniciada." -ForegroundColor Green
+        Write-Host "  [+] VM '$vmName' started." -ForegroundColor Green
     } else {
-        Write-Host "  [=] VM '$vmName' ya esta en ejecucion." -ForegroundColor Gray
+        Write-Host "  [=] VM '$vmName' is already running." -ForegroundColor Gray
     }
 }
 
-# 5. Configurar red determinista por MAC + WinRM en las 5 VMs Windows
-Write-Host "`n[4/6] Configurando NICs (por MAC), Internet y WinRM en las 5 VMs Windows..." -ForegroundColor Cyan
+# 5. Deterministic MAC-based NIC configuration + WinRM on the 5 Windows VMs
+Write-Host "`n[4/6] Configuring NICs (by MAC), Internet and WinRM on the 5 Windows VMs..." -ForegroundColor Cyan
 $credPairs = @(
     @{ User = "vagrant"; Pass = "vagrant" },
     @{ User = "SEVENKINGDOMS\vagrant"; Pass = "vagrant" },
@@ -192,7 +193,7 @@ $configureScriptContent = Get-Content -Path $WinRmScript -Raw
 foreach ($vmSpec in $winVms) {
     $vmName = $vmSpec.Name
     $vmIP   = $vmSpec.IP
-    Write-Host "  [*] Esperando a PowerShell Direct en '$vmName' ($vmIP)..." -ForegroundColor Yellow
+    Write-Host "  [*] Waiting for PowerShell Direct on '$vmName' ($vmIP)..." -ForegroundColor Yellow
 
     $activeCred = $null
     for ($attempt = 1; $attempt -le 60; $attempt++) {
@@ -213,14 +214,14 @@ foreach ($vmSpec in $winVms) {
     }
 
     if (-not $activeCred) {
-        Write-Host "[ERROR] Timeout esperando a PowerShell Direct en '$vmName' tras 10 minutos." -ForegroundColor Red
+        Write-Host "[ERROR] Timed out waiting for PowerShell Direct on '$vmName' after 10 minutes." -ForegroundColor Red
         exit 1
     }
 
     $domMac = ((Get-VMNetworkAdapter -VMName $vmName | Where-Object { $_.SwitchName -eq $SwitchName } | Select-Object -First 1).MacAddress -replace '[-:]', '').ToUpperInvariant()
     $natMac = ((Get-VMNetworkAdapter -VMName $vmName | Where-Object { $_.SwitchName -eq $NatSwitch } | Select-Object -First 1).MacAddress -replace '[-:]', '').ToUpperInvariant()
 
-    Write-Host "  [+] '$vmName' accesible (MAC dom=$domMac nat=$natMac). Normalizando red y WinRM..." -ForegroundColor Green
+    Write-Host "  [+] '$vmName' reachable (MAC dom=$domMac nat=$natMac). Normalizing NICs and WinRM..." -ForegroundColor Green
     $inetOk = Invoke-Command -VMName $vmName -Credential $activeCred -ArgumentList $vmIP, $domMac, $natMac, $configureScriptContent -ScriptBlock {
         param($TargetIP, $DomMacClean, $NatMacClean, $ScriptBody)
         $ErrorActionPreference = "Stop"
@@ -231,10 +232,10 @@ foreach ($vmSpec in $winVms) {
         $domNic = Get-NetAdapter | Where-Object { ($_.MacAddress -replace '[-:]', '').ToUpperInvariant() -eq $DomMacClean } | Select-Object -First 1
         $natNic = Get-NetAdapter | Where-Object { ($_.MacAddress -replace '[-:]', '').ToUpperInvariant() -eq $NatMacClean } | Select-Object -First 1
 
-        if (-not $domNic) { throw "No se encontro el adaptador de dominio con MAC $DomMacClean" }
-        if (-not $natNic) { throw "No se encontro el adaptador NAT con MAC $NatMacClean" }
+        if (-not $domNic) { throw "Domain adapter with MAC $DomMacClean not found" }
+        if (-not $natNic) { throw "NAT adapter with MAC $NatMacClean not found" }
 
-        # Normalizar nombres: Ethernet = dominio (GOAD-Switch), Ethernet 2 = NAT (Default Switch)
+        # Normalize names: Ethernet = domain (GOAD-Switch), Ethernet 2 = NAT (Default Switch)
         if ($domNic.Name -ne "Ethernet" -or $natNic.Name -ne "Ethernet 2") {
             Rename-NetAdapter -Name $domNic.Name -NewName "GOAD_TMP_DOM"
             Rename-NetAdapter -Name $natNic.Name -NewName "GOAD_TMP_NAT"
@@ -244,7 +245,7 @@ foreach ($vmSpec in $winVms) {
             $natNic = Get-NetAdapter -Name "Ethernet 2"
         }
 
-        # Configurar IP estatica en Ethernet sin gateway por defecto (el default route va por Ethernet 2)
+        # Configure static IP on Ethernet with no default gateway (default route goes through Ethernet 2)
         $hasTargetIp = Get-NetIPAddress -InterfaceIndex $domNic.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
             Where-Object { $_.IPAddress -eq $TargetIP }
         Get-NetRoute -InterfaceIndex $domNic.ifIndex -AddressFamily IPv4 -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue |
@@ -258,10 +259,10 @@ foreach ($vmSpec in $winVms) {
         Set-NetConnectionProfile -InterfaceIndex $domNic.ifIndex -NetworkCategory Private -ErrorAction SilentlyContinue
         Set-DnsClient -InterfaceIndex $domNic.ifIndex -RegisterThisConnectionsAddress $true
 
-        # Evitar que la NIC NAT registre IPs 172.x en AD DNS
+        # Prevent NAT NIC from registering 172.x IPs in AD DNS
         Set-DnsClient -InterfaceIndex $natNic.ifIndex -RegisterThisConnectionsAddress $false
 
-        # Configurar WinRM HTTPS/HTTP para Ansible
+        # Configure WinRM HTTPS/HTTP for Ansible
         $tempScript = Join-Path $env:TEMP "ConfigureRemotingForAnsible.ps1"
         Set-Content -Path $tempScript -Value $ScriptBody -Encoding UTF8
         & $tempScript -SkipNetworkProfileCheck -ForceNewSSLCert -GlobalHttpFirewallAccess
@@ -277,19 +278,19 @@ foreach ($vmSpec in $winVms) {
     }
 
     if ($inetOk) {
-        Write-Host "  [OK] '$vmName' ($vmIP): Ethernet/Ethernet 2 normalizadas, Internet y WinRM listos." -ForegroundColor Green
+        Write-Host "  [OK] '$vmName' ($vmIP): Ethernet/Ethernet 2 normalized, Internet and WinRM ready." -ForegroundColor Green
     } else {
-        Write-Host "  [AVISO] '$vmName' ($vmIP) configurada pero no verifico salida a 1.1.1.1:443." -ForegroundColor Yellow
+        Write-Host "  [WARN] '$vmName' ($vmIP) configured, but 1.1.1.1:443 check did not succeed." -ForegroundColor Yellow
     }
 }
 
-# 6. Crear y arrancar GOAD-LX01 (si no se paso -SkipLX01)
+# 6. Create and start GOAD-LX01 (unless -SkipLX01 is passed)
 if (-not $SkipLX01) {
-    Write-Host "`n[5/6] Configurando e iniciando '$Lx01Name' ($Lx01IP)..." -ForegroundColor Cyan
+    Write-Host "`n[5/6] Configuring and starting '$Lx01Name' ($Lx01IP)..." -ForegroundColor Cyan
     if (-not (Test-Path $Lx01Vhdx) -or -not (Test-Path $Lx01SeedIso)) {
-        Write-Host "  [AVISO] Faltan $Lx01Vhdx o $Lx01SeedIso." -ForegroundColor Yellow
-        Write-Host "  Genera ambos desde WSL antes de desplegar LX01 con:" -ForegroundColor Yellow
-        Write-Host "    bash /mnt/d/GOAD/workspace/goad-hyperv/prepare_lx01_media.sh" -ForegroundColor Cyan
+        Write-Host "  [WARN] Missing $Lx01Vhdx or $Lx01SeedIso." -ForegroundColor Yellow
+        Write-Host "  Generate both from WSL before deploying LX01:" -ForegroundColor Yellow
+        Write-Host "    bash workspace/goad-hyperv/prepare_lx01_media.sh" -ForegroundColor Cyan
     } else {
         $lxVm = Get-VM -Name $Lx01Name -ErrorAction SilentlyContinue
         if (-not $lxVm) {
@@ -299,9 +300,9 @@ if (-not $SkipLX01) {
             Get-VMNetworkAdapter -VMName $Lx01Name | Set-VMNetworkAdapter -StaticMacAddress "00155D570132"
             Add-VMNetworkAdapter -VMName $Lx01Name -SwitchName $NatSwitch -Name "NAT" -StaticMacAddress "00155D570232"
             Set-VMDvdDrive -VMName $Lx01Name -Path $Lx01SeedIso
-            Write-Host "  [+] VM '$Lx01Name' creada (2 vCPU, 1024 MB RAM estatica, seed.iso montada)." -ForegroundColor Green
+            Write-Host "  [+] VM '$Lx01Name' created (2 vCPU, 1024 MB static RAM, seed.iso mounted)." -ForegroundColor Green
         } else {
-            Write-Host "  [=] VM '$Lx01Name' ya existe." -ForegroundColor Gray
+            Write-Host "  [=] VM '$Lx01Name' already exists." -ForegroundColor Gray
             if ($lxVm.State -eq "Off") {
                 Set-VMMemory -VMName $Lx01Name -DynamicMemoryEnabled $false -StartupBytes 1024MB
             }
@@ -310,24 +311,24 @@ if (-not $SkipLX01) {
         $lxVm = Get-VM -Name $Lx01Name
         if ($lxVm.State -ne "Running") {
             Start-VM -Name $Lx01Name
-            Write-Host "  [+] VM '$Lx01Name' iniciada." -ForegroundColor Green
+            Write-Host "  [+] VM '$Lx01Name' started." -ForegroundColor Green
         } else {
-            Write-Host "  [=] VM '$Lx01Name' ya esta en ejecucion." -ForegroundColor Gray
+            Write-Host "  [=] VM '$Lx01Name' is already running." -ForegroundColor Gray
         }
     }
 } else {
-    Write-Host "`n[5/6] Omitiendo GOAD-LX01 (-SkipLX01)." -ForegroundColor Gray
+    Write-Host "`n[5/6] Skipping GOAD-LX01 (-SkipLX01)." -ForegroundColor Gray
 }
 
-# 7. Verificacion final de conectividad (WinRM 5986 y SSH 22)
-Write-Host "`n[6/6] Verificando conectividad WinRM (5986) y SSH (22)..." -ForegroundColor Cyan
+# 7. Final connectivity check (WinRM 5986 and SSH 22)
+Write-Host "`n[6/6] Verifying WinRM (5986) and SSH (22) connectivity..." -ForegroundColor Cyan
 $allOk = $true
 foreach ($vmSpec in $winVms) {
     $res = Test-NetConnection -ComputerName $vmSpec.IP -Port 5986 -WarningAction SilentlyContinue
     if ($res.TcpTestSucceeded) {
-        Write-Host "  [OK] $($vmSpec.Name) ($($vmSpec.IP):5986) accesible" -ForegroundColor Green
+        Write-Host "  [OK] $($vmSpec.Name) ($($vmSpec.IP):5986) reachable" -ForegroundColor Green
     } else {
-        Write-Host "  [FALLO] $($vmSpec.Name) ($($vmSpec.IP):5986) no responde" -ForegroundColor Red
+        Write-Host "  [FAIL] $($vmSpec.Name) ($($vmSpec.IP):5986) unreachable" -ForegroundColor Red
         $allOk = $false
     }
 }
@@ -343,15 +344,15 @@ if (-not $SkipLX01 -and (Get-VM -Name $Lx01Name -ErrorAction SilentlyContinue)) 
         Start-Sleep -Seconds 5
     }
     if ($sshOk) {
-        Write-Host "  [OK] $Lx01Name ($Lx01IP:22) accesible por SSH" -ForegroundColor Green
+        Write-Host "  [OK] $Lx01Name ($Lx01IP:22) reachable over SSH" -ForegroundColor Green
     } else {
-        Write-Host "  [FALLO] $Lx01Name ($Lx01IP:22) no respondio tras 3 min" -ForegroundColor Red
+        Write-Host "  [FAIL] $Lx01Name ($Lx01IP:22) did not respond after 3 minutes" -ForegroundColor Red
         $allOk = $false
     }
 }
 
 if ($TakePreProvisionCheckpoint -and $allOk) {
-    Write-Host "`n[*] Tomando checkpoint 'GOAD-PreProvision' en todas las VMs..." -ForegroundColor Cyan
+    Write-Host "`n[*] Taking 'GOAD-PreProvision' checkpoint on all VMs..." -ForegroundColor Cyan
     $names = $winVms.Name
     if (-not $SkipLX01 -and (Get-VM -Name $Lx01Name -ErrorAction SilentlyContinue)) {
         $names += $Lx01Name
@@ -359,18 +360,18 @@ if ($TakePreProvisionCheckpoint -and $allOk) {
     foreach ($n in $names) {
         if (-not (Get-VMSnapshot -VMName $n -Name "GOAD-PreProvision" -ErrorAction SilentlyContinue)) {
             Checkpoint-VM -Name $n -SnapshotName "GOAD-PreProvision"
-            Write-Host "  [+] Checkpoint 'GOAD-PreProvision' creado en '$n'." -ForegroundColor Green
+            Write-Host "  [+] Checkpoint 'GOAD-PreProvision' created on '$n'." -ForegroundColor Green
         }
     }
 }
 
 if (-not $allOk) {
-    Write-Host "`n[ERROR] Alguna VM no supero la verificacion de conectividad." -ForegroundColor Red
+    Write-Host "`n[ERROR] One or more VMs failed connectivity checks." -ForegroundColor Red
     exit 1
 }
 
-Write-Host "`n[COMPLETADO] Infraestructura Hyper-V lista. Siguientes pasos desde WSL:" -ForegroundColor Green
-Write-Host "  1) bash /mnt/d/GOAD/workspace/goad-hyperv/provision.sh" -ForegroundColor Cyan
+Write-Host "`n[DONE] Hyper-V infrastructure is ready. Next steps from WSL (repository root):" -ForegroundColor Green
+Write-Host "  1) bash workspace/goad-hyperv/provision.sh" -ForegroundColor Cyan
 if (-not $SkipLX01) {
-    Write-Host "  2) bash /mnt/d/GOAD/workspace/goad-hyperv/provision_lx01.sh" -ForegroundColor Cyan
+    Write-Host "  2) bash workspace/goad-hyperv/provision_lx01.sh" -ForegroundColor Cyan
 }

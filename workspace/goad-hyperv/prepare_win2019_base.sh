@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Descarga y convierte la imagen base Windows Server 2019 para Hyper-V
-# (StefanScherer/windows_2019 2020.02.12) en <GOAD_ROOT>/hyperv-vms/base/win2019-base.vhdx
-# Uso:
+# Downloads and converts the Windows Server 2019 base image for Hyper-V
+# (StefanScherer/windows_2019 2020.02.12) to <GOAD_ROOT>/hyperv-vms/base/win2019-base.vhdx
+# Usage:
 #   bash workspace/goad-hyperv/prepare_win2019_base.sh [--force]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,13 +20,13 @@ fi
 mkdir -p "${BASE_DIR}"
 
 if [ "${FORCE}" != true ] && [ -f "${TARGET_VHDX}" ]; then
-  echo "[=] Disco base ya existe: ${TARGET_VHDX} (usa --force para regenerarlo)."
+  echo "[=] Base disk already exists: ${TARGET_VHDX} (use --force to regenerate)."
   exit 0
 fi
 
 for tool in curl tar qemu-img; do
   if ! command -v "${tool}" >/dev/null 2>&1; then
-    echo "[ERROR] Falta '${tool}' en WSL (instala con: sudo apt install -y curl tar qemu-utils)"
+    echo "[ERROR] Missing '${tool}' in WSL (install with: sudo apt install -y curl tar qemu-utils)"
     exit 1
   fi
 done
@@ -35,26 +35,26 @@ BOX_PATH="${BASE_DIR}/win2019-hyperv.box"
 EXTRACT_DIR="$(mktemp -d "${BASE_DIR}/win2019_extract_XXXXXX")"
 trap 'rm -rf "${EXTRACT_DIR}" "${BOX_PATH}"' EXIT
 
-echo "[*] Descargando StefanScherer/windows_2019 (Hyper-V, ~6 GB)..."
+echo "[*] Downloading StefanScherer/windows_2019 (Hyper-V, ~6 GB)..."
 curl -fL -C - "${BOX_URL}" -o "${BOX_PATH}"
 
-echo "[*] Extrayendo disco del archivo .box..."
+echo "[*] Extracting disk image from .box archive..."
 tar -xf "${BOX_PATH}" -C "${EXTRACT_DIR}"
 
 DISK_FILE="$(find "${EXTRACT_DIR}" -type f \( -iname '*.vhdx' -o -iname '*.vhd' \) | head -n 1)"
 if [ -z "${DISK_FILE}" ]; then
-  echo "[ERROR] No se encontro ningun .vhd/.vhdx dentro de la box descargada."
+  echo "[ERROR] No .vhd or .vhdx disk found inside the downloaded box archive."
   exit 1
 fi
 
 rm -f "${TARGET_VHDX}"
 if [[ "${DISK_FILE,,}" == *.vhdx ]]; then
-  echo "[*] Moviendo VHDX a ${TARGET_VHDX}..."
+  echo "[*] Moving VHDX to ${TARGET_VHDX}..."
   mv "${DISK_FILE}" "${TARGET_VHDX}"
 else
-  echo "[*] Convirtiendo $(basename "${DISK_FILE}") -> ${TARGET_VHDX} (VHDX dinamico)..."
+  echo "[*] Converting $(basename "${DISK_FILE}") -> ${TARGET_VHDX} (dynamic VHDX)..."
   qemu-img convert -O vhdx -o subformat=dynamic "${DISK_FILE}" "${TARGET_VHDX}"
 fi
 
-echo "[+] Imagen base Windows Server 2019 lista:"
+echo "[+] Windows Server 2019 base image ready:"
 ls -lh "${TARGET_VHDX}"

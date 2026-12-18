@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Aplica en LX01 (192.168.57.32) todos los parches post-aprovisionamiento que eliminan
-# los cuelgues de SSH (31s-92s) provocados por DNS inverso (PTR SERVFAIL) en SSSD/Kerberos,
-# conflictos de sockets SSSD y falta de swap.
-# Idempotente: se puede relanzar en cualquier momento tras ejecutar install.yml.
+# Applies all post-provisioning fixes on LX01 (192.168.57.32) to prevent 31s-92s SSH hangs
+# caused by reverse DNS (PTR SERVFAIL) lookups in SSSD/Kerberos, SSSD socket activation conflicts,
+# and lack of swap.
+# Idempotent: can be re-run safely at any time after install.yml.
 
 LX01_HOST="${LX01_HOST:-192.168.57.32}"
 LX01_USER="${LX01_USER:-vagrant}"
 LX01_PASS="${LX01_PASS:-vagrant}"
 
 if ! command -v sshpass >/dev/null 2>&1; then
-  echo "[ERROR] Falta sshpass en WSL (instala con: sudo apt install -y sshpass)"
+  echo "[ERROR] Missing sshpass in WSL (install with: sudo apt install -y sshpass)"
   exit 1
 fi
 
-echo "[*] Aplicando parches post-aprovisionamiento en LX01 (${LX01_HOST})..."
+echo "[*] Applying post-provisioning fixes on LX01 (${LX01_HOST})..."
 
 sshpass -p "${LX01_PASS}" ssh \
   -o StrictHostKeyChecking=no \
@@ -23,7 +23,7 @@ sshpass -p "${LX01_PASS}" ssh \
   "${LX01_USER}@${LX01_HOST}" 'bash -s' << 'REMOTE_EOF'
 set -euo pipefail
 
-echo "[1/7] Ajustando /etc/krb5.conf (rdns=false, dns_canonicalize_hostname=false, udp_preference_limit=0)..."
+echo "[1/7] Updating /etc/krb5.conf (rdns=false, dns_canonicalize_hostname=false, udp_preference_limit=0)..."
 sudo python3 - << 'PY'
 path = '/etc/krb5.conf'
 with open(path, 'r') as f:
@@ -48,7 +48,7 @@ with open(path, 'w') as f:
     f.write('\n'.join(out) + '\n')
 PY
 
-echo "[2/7] Ajustando /etc/sssd/sssd.conf y deshabilitando sockets SSSD en conflicto..."
+echo "[2/7] Updating /etc/sssd/sssd.conf and disabling conflicting SSSD sockets..."
 sudo python3 - << 'PY'
 import configparser
 
@@ -77,9 +77,9 @@ sudo sssctl config-check
 sudo systemctl disable --now sssd-pam.socket sssd-pam-priv.socket sssd-nss.socket 2>/dev/null || true
 sudo systemctl reset-failed sssd-pam.socket sssd-pam-priv.socket sssd-nss.socket 2>/dev/null || true
 
-echo "[3/7] Asegurando entradas estaticas en /etc/hosts y plantilla cloud-init..."
+echo "[3/7] Ensuring static entries in /etc/hosts and cloud-init template..."
 HOSTS_BLOCK='
-# GOAD lab hosts (evita timeouts PTR contra DC01)
+# GOAD lab hosts (prevents reverse DNS PTR timeouts against DC01)
 192.168.57.10 kingslanding.sevenkingdoms.local kingslanding sevenkingdoms.local
 192.168.57.11 winterfell.north.sevenkingdoms.local winterfell north.sevenkingdoms.local
 192.168.57.12 meereen.essos.local meereen essos.local
@@ -93,15 +93,15 @@ if [ -f /etc/cloud/templates/hosts.debian.tmpl ] && ! grep -q 'kingslanding.seve
   printf '%s' "$HOSTS_BLOCK" | sudo tee -a /etc/cloud/templates/hosts.debian.tmpl >/dev/null
 fi
 
-echo "[4/7] Eliminando DNS duplicado en /etc/systemd/resolved.conf..."
+echo "[4/7] Removing duplicate DNS entry in /etc/systemd/resolved.conf..."
 sudo sed -i 's/^DNS=192\.168\.57\.10/#DNS=192.168.57.10/' /etc/systemd/resolved.conf
 
-echo "[5/7] Configurando keepalive SSH (ClientAliveInterval 60)..."
+echo "[5/7] Configuring SSH keepalive (ClientAliveInterval 60)..."
 printf 'ClientAliveInterval 60\nClientAliveCountMax 3\n' | sudo tee /etc/ssh/sshd_config.d/99-keepalive.conf >/dev/null
 sudo chmod 644 /etc/ssh/sshd_config.d/99-keepalive.conf
 sudo sshd -t
 
-echo "[6/7] Verificando swapfile de 1G..."
+echo "[6/7] Ensuring 1G swapfile is active..."
 if ! swapon --show | grep -q '/swapfile'; then
   if [ ! -f /swapfile ]; then
     sudo fallocate -l 1G /swapfile
@@ -116,7 +116,7 @@ fi
 sudo sysctl -w vm.swappiness=10 >/dev/null
 echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-swappiness.conf >/dev/null
 
-echo "[7/7] Reiniciando servicios y verificando tiempos..."
+echo "[7/7] Restarting services and verifying response times..."
 sudo systemctl restart systemd-resolved
 sudo systemctl reload ssh
 sudo sss_cache -E || true
@@ -126,10 +126,10 @@ python3 - << 'PY'
 import socket, time
 t0 = time.time()
 res = socket.getnameinfo(('192.168.57.10', 389), 0)
-print(f"[OK] getnameinfo(192.168.57.10) -> {res[0]} en {time.time()-t0:.4f}s")
+print(f"[OK] getnameinfo(192.168.57.10) -> {res[0]} in {time.time()-t0:.4f}s")
 PY
-id cersei.lannister >/dev/null && echo "[OK] Resolucion AD (id cersei.lannister) correcta."
+id cersei.lannister >/dev/null && echo "[OK] AD resolution (id cersei.lannister) succeeded."
 sudo sssctl domain-status sevenkingdoms.local -a
 REMOTE_EOF
 
-echo "[+] Parches post-aprovisionamiento de LX01 aplicados y verificados."
+echo "[+] LX01 post-provisioning fixes applied and verified."

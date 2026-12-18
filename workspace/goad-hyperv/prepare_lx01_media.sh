@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Prepara GOAD-LX01.vhdx (desde ubuntu-22.04-cloudimg.img) y seed.iso (desde lx01-cloudinit/)
-# Uso:
-#   bash /mnt/d/GOAD/workspace/goad-hyperv/prepare_lx01_media.sh [--force-disk]
+# Prepares GOAD-LX01.vhdx (from ubuntu-22.04-cloudimg.img) and seed.iso (from lx01-cloudinit/)
+# Usage:
+#   bash workspace/goad-hyperv/prepare_lx01_media.sh [--force-disk]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GOAD_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -24,7 +24,7 @@ fi
 mkdir -p "${BASE_DIR}" "${LX01_DIR}"
 
 if ! command -v qemu-img >/dev/null 2>&1; then
-  echo "[ERROR] Falta qemu-img en WSL (instala con: sudo apt install -y qemu-utils)"
+  echo "[ERROR] Missing qemu-img in WSL (install with: sudo apt install -y qemu-utils)"
   exit 1
 fi
 
@@ -34,32 +34,32 @@ if command -v genisoimage >/dev/null 2>&1; then
 elif command -v mkisofs >/dev/null 2>&1; then
   ISO_TOOL="mkisofs"
 else
-  echo "[ERROR] Falta genisoimage/mkisofs en WSL (instala con: sudo apt install -y genisoimage)"
+  echo "[ERROR] Missing genisoimage/mkisofs in WSL (install with: sudo apt install -y genisoimage)"
   exit 1
 fi
 
 if [ ! -f "${BASE_IMG}" ]; then
-  echo "[*] Descargando imagen base Ubuntu 22.04 cloudimg..."
-  curl -fL "${UBUNTU_IMG_URL}" -o "${BASE_IMG}"
+  echo "[*] Downloading Ubuntu 22.04 cloud image..."
+  curl -fL -C - "${UBUNTU_IMG_URL}" -o "${BASE_IMG}"
 else
-  echo "[=] Imagen base encontrada: ${BASE_IMG}"
+  echo "[=] Base image found: ${BASE_IMG}"
 fi
 
 if [ "${FORCE_DISK}" = true ] || [ ! -f "${LX01_VHDX}" ]; then
-  echo "[*] Generando ${LX01_VHDX} (20G dynamic) desde ${BASE_IMG}..."
+  echo "[*] Creating ${LX01_VHDX} (20G dynamic) from ${BASE_IMG}..."
   rm -f "${LX01_VHDX}"
   qemu-img convert -f qcow2 -O vhdx -o subformat=dynamic "${BASE_IMG}" "${LX01_VHDX}"
   qemu-img resize "${LX01_VHDX}" 20G
-  echo "[+] Disco ${LX01_VHDX} creado."
+  echo "[+] Disk ${LX01_VHDX} created."
 else
-  echo "[=] Disco ${LX01_VHDX} ya existe (usa --force-disk para regenerarlo)."
+  echo "[=] Disk ${LX01_VHDX} already exists (use --force-disk to regenerate)."
 fi
 
-echo "[*] Generando ${SEED_ISO} desde ${CLOUDINIT_DIR}..."
+echo "[*] Building ${SEED_ISO} from ${CLOUDINIT_DIR}..."
 "${ISO_TOOL}" -output "${SEED_ISO}" -volid cidata -joliet -rock \
   "${CLOUDINIT_DIR}/user-data" \
   "${CLOUDINIT_DIR}/meta-data" \
   "${CLOUDINIT_DIR}/network-config"
 
-echo "[+] Medios de GOAD-LX01 listos:"
+echo "[+] GOAD-LX01 media ready:"
 ls -lh "${LX01_VHDX}" "${SEED_ISO}"
