@@ -1,0 +1,42 @@
+[
+  {
+    "key": "dc01",
+    "name": "{{lab_name}}-DC01",
+    "ip": "{{ip_range}}.10",
+    "os": "windows",
+    "cpus": 2,
+    "memory_mb": 3000
+  },
+  {
+    "key": "dc02",
+    "name": "{{lab_name}}-DC02",
+    "ip": "{{ip_range}}.11",
+    "os": "windows",
+    "cpus": 2,
+    "memory_mb": 3000
+  },
+  {
+    "key": "dc03",
+    "name": "{{lab_name}}-DC03",
+    "ip": "{{ip_range}}.12",
+    "os": "windows",
+    "cpus": 2,
+    "memory_mb": 3000
+  },
+  {
+    "key": "srv02",
+    "name": "{{lab_name}}-SRV02",
+    "ip": "{{ip_range}}.22",
+    "os": "windows",
+    "cpus": 2,
+    "memory_mb": 6000
+  },
+  {
+    "key": "srv03",
+    "name": "{{lab_name}}-SRV03",
+    "ip": "{{ip_range}}.23",
+    "os": "windows",
+    "cpus": 2,
+    "memory_mb": 5000
+  }
+]

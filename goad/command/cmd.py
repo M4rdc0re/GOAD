@@ -58,6 +58,14 @@ class Command:
     def check_virtualbox(self):
         pass
 
+    def check_hyperv(self):
+        Log.error('Hyper-V is only supported on Windows or WSL')
+        return False
+
+    def run_powershell_script(self, script_path, args, path):
+        Log.error('PowerShell execution is only supported on Windows or WSL')
+        return False
+
     def check_terraform(self):
         return self.is_in_path(self.terraform_bin)
 

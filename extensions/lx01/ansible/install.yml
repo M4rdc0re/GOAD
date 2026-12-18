@@ -44,6 +44,129 @@
     record_type: "A"
     record_value:  "{{hostvars['lx01'].ansible_host}}"
 
+- name: Optimize lx01 SSH, Kerberos, SSSD, DNS and swap (prevent PTR/SSSD hangs)
+  hosts: lx01
+  become: yes
+  tags: 'linux_optimize'
+  vars:
+    domain: "{{ lab.hosts[dict_key].domain }}"
+    dc_key: "{{ lab.domains[domain].dc }}"
+    dc_ip: "{{ hostvars[dc_key].ansible_host }}"
+    ip_prefix: "{{ hostvars[dict_key].ansible_host.split('.')[0:3] | join('.') }}"
+  tasks:
+    - name: Disable reverse DNS and hostname canonicalization in krb5.conf
+      ansible.builtin.lineinfile:
+        path: /etc/krb5.conf
+        insertafter: '^\[libdefaults\]'
+        regexp: '^\s*{{ item.key }}\s*='
+        line: "{{ item.key }} = {{ item.value }}"
+      loop:
+        - { key: 'rdns', value: 'false' }
+        - { key: 'dns_canonicalize_hostname', value: 'false' }
+        - { key: 'udp_preference_limit', value: '0' }
+
+    - name: Configure SSSD timeouts and disable SASL canonicalization
+      ansible.builtin.shell: |
+        python3 - << 'PY'
+        import configparser
+        path = '/etc/sssd/sssd.conf'
+        cfg = configparser.RawConfigParser()
+        cfg.optionxform = str
+        cfg.read(path)
+        for sec in ('nss', 'pam'):
+            if not cfg.has_section(sec):
+                cfg.add_section(sec)
+            cfg.set(sec, 'timeout', '30')
+        dom = 'domain/{{ domain }}'
+        if cfg.has_section(dom):
+            cfg.set(dom, 'ldap_sasl_canonicalize', 'false')
+            cfg.set(dom, 'dyndns_update', 'False')
+            cfg.set(dom, 'ad_gpo_access_control', 'permissive')
+            cfg.set(dom, 'timeout', '30')
+        with open(path, 'w') as f:
+            cfg.write(f)
+        PY
+        chmod 600 /etc/sssd/sssd.conf
+
+    - name: Disable conflicting SSSD socket-activated units
+      ansible.builtin.shell: |
+        systemctl disable --now sssd-pam.socket sssd-pam-priv.socket sssd-nss.socket 2>/dev/null || true
+        systemctl reset-failed sssd-pam.socket sssd-pam-priv.socket sssd-nss.socket 2>/dev/null || true
+
+    - name: Add all lab DC hosts to /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: "{{ hostvars[item].ansible_host }} {{ lab.hosts[item].hostname }}.{{ lab.hosts[item].domain }} {{ lab.hosts[item].hostname }} {{ lab.hosts[item].domain }}"
+        state: present
+      loop: "{{ groups['dc'] | default([]) }}"
+
+    - name: Add lx01 and host gateway to /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: "{{ item }}"
+        state: present
+      loop:
+        - "{{ hostvars['lx01'].ansible_host }} {{ lab.hosts['lx01'].hostname }}.{{ lab.hosts['lx01'].domain }} {{ lab.hosts['lx01'].hostname }}"
+        - "{{ ip_prefix }}.1 goad-host.local goad-host"
+
+    - name: Mirror static GOAD hosts into cloud-init hosts template if present
+      ansible.builtin.stat:
+        path: /etc/cloud/templates/hosts.debian.tmpl
+      register: cloud_hosts_tmpl
+
+    - name: Persist DC hosts in cloud-init template
+      ansible.builtin.lineinfile:
+        path: /etc/cloud/templates/hosts.debian.tmpl
+        line: "{{ hostvars[item].ansible_host }} {{ lab.hosts[item].hostname }}.{{ lab.hosts[item].domain }} {{ lab.hosts[item].hostname }} {{ lab.hosts[item].domain }}"
+        state: present
+      loop: "{{ groups['dc'] | default([]) }}"
+      when: cloud_hosts_tmpl.stat.exists
+
+    - name: Persist lx01 and gateway in cloud-init template
+      ansible.builtin.lineinfile:
+        path: /etc/cloud/templates/hosts.debian.tmpl
+        line: "{{ item }}"
+        state: present
+      loop:
+        - "{{ hostvars['lx01'].ansible_host }} {{ lab.hosts['lx01'].hostname }}.{{ lab.hosts['lx01'].domain }} {{ lab.hosts['lx01'].hostname }}"
+        - "{{ ip_prefix }}.1 goad-host.local goad-host"
+      when: cloud_hosts_tmpl.stat.exists
+
+    - name: Avoid duplicate DNS in resolved.conf when netplan already sets DC DNS
+      ansible.builtin.shell: |
+        if grep -rq "{{ dc_ip }}" /etc/netplan/ 2>/dev/null; then
+          sed -i 's/^DNS={{ dc_ip }}/#DNS={{ dc_ip }}/' /etc/systemd/resolved.conf
+        fi
+
+    - name: Configure SSH ClientAlive keepalive
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/99-keepalive.conf
+        mode: '0644'
+        content: |
+          ClientAliveInterval 60
+          ClientAliveCountMax 3
+
+    - name: Ensure 1G swapfile exists
+      ansible.builtin.shell: |
+        if ! swapon --show | grep -q '/swapfile'; then
+          if [ ! -f /swapfile ]; then
+            fallocate -l 1G /swapfile
+            chmod 600 /swapfile
+            mkswap /swapfile
+          fi
+          swapon /swapfile
+          grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+        fi
+        sysctl -w vm.swappiness=10 >/dev/null
+        echo 'vm.swappiness=10' > /etc/sysctl.d/99-swappiness.conf
+
+    - name: Restart resolved, reload ssh, flush SSSD cache and restart SSSD
+      ansible.builtin.shell: |
+        systemctl restart systemd-resolved
+        sshd -t && systemctl reload ssh
+        sss_cache -E || true
+        systemctl restart sssd
+
 # - name: Setup lx01 machine as proxy
 #   hosts: lx01
 #   become: yes

@@ -1,0 +1,10 @@
+[
+  {
+    "key": "srv01",
+    "name": "{{lab_name}}-SRV01",
+    "ip": "{{ip_range}}.21",
+    "os": "windows",
+    "cpus": 4,
+    "memory_mb": 12000
+  }
+]

@@ -1,0 +1,11 @@
+[
+  {
+    "key": "lx01",
+    "name": "{{lab_name}}-LX01",
+    "ip": "{{ip_range}}.32",
+    "os": "linux",
+    "cpus": 2,
+    "memory_mb": 1024,
+    "disk_size": "20G"
+  }
+]

@@ -1,0 +1,16 @@
+version: 2
+ethernets:
+  domain0:
+    match:
+      macaddress: "{{mac_domain_colon}}"
+    addresses:
+      - {{ip_range}}.32/24
+    nameservers:
+      addresses:
+        - {{ip_range}}.10
+  nat0:
+    match:
+      macaddress: "{{mac_nat_colon}}"
+    dhcp4: true
+    dhcp4-overrides:
+      use-dns: false

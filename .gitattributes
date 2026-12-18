@@ -1,2 +1,3 @@
 workspace/goad-hyperv/*.sh text eol=lf
 workspace/goad-hyperv/lx01-cloudinit/* text eol=lf
+extensions/lx01/providers/hyperv/cloudinit/* text eol=lf

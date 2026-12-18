@@ -27,7 +27,7 @@ class Config:
         config.set('default', '; lab: GOAD / GOAD-Light / MINILAB / NHA / SCCM')
         config.set('default', 'lab', 'GOAD')
 
-        config.set('default', '; provider : virtualbox / vmware / vmware_esxi / aws / azure / proxmox')
+        config.set('default', '; provider : virtualbox / vmware / vmware_esxi / aws / azure / proxmox / hyperv')
         config.set('default', 'provider', 'vmware')
 
         config.set('default', "; provisioner method : local / remote")
@@ -79,6 +79,12 @@ class Config:
         config.set('vmware_esxi', 'esxi_net_nat', 'VM Network')
         config.set('vmware_esxi', 'esxi_net_domain', 'GOAD-LAN')
         config.set('vmware_esxi', 'esxi_datastore', 'datastore1')
+
+        config.add_section('hyperv')
+        config.set('hyperv', 'vm_root_path', 'D:\\GOAD\\hyperv-vms')
+        config.set('hyperv', 'win2019_base_vhdx', 'D:\\GOAD\\hyperv-vms\\base\\win2019-base.vhdx')
+        config.set('hyperv', 'ubuntu_base_img', 'D:\\GOAD\\hyperv-vms\\base\\ubuntu-22.04-cloudimg.img')
+        config.set('hyperv', 'nat_switch', 'Default Switch')
         config.write(cfgfile)
         cfgfile.close()
 
@@ -114,7 +120,9 @@ class Config:
                     elif disable_dependence == 'ludus':
                         Dependencies.ludus_enabled = False
                     elif disable_dependence == 'proxmox':
-                        Dependencies.proxmox_enabled_enabled = False
+                        Dependencies.proxmox_enabled = False
+                    elif disable_dependence == 'hyperv':
+                        Dependencies.hyperv_enabled = False
                     elif disable_dependence == 'local':
                         Dependencies.provisioner_local_enabled = False
                     elif disable_dependence == 'runner':

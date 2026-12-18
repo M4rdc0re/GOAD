@@ -86,6 +86,9 @@ class LabInstance:
     def is_ludus(self):
         return self.provider_name == LUDUS
 
+    def is_hyperv(self):
+        return self.provider_name == HYPERV
+
     def enable_extension(self, extension_name):
         if extension_name not in self.extensions:
             self.extensions.append(extension_name)
@@ -291,6 +294,123 @@ class LabInstance:
             self._create_ludus_config_file()
         if self.is_terraform():
             self._create_terraform_folder()
+        if self.is_hyperv():
+            self._create_hyperv_folder()
+
+    @staticmethod
+    def _derive_hyperv_macs(ip_addr):
+        parts = ip_addr.split('.')
+        third = int(parts[2]) & 0xFF
+        fourth = int(parts[3]) & 0xFF
+        dom_raw = f'00155D{third:02X}01{fourth:02X}'
+        nat_raw = f'00155D{third:02X}02{fourth:02X}'
+        dom_colon = ':'.join(dom_raw[i:i+2].lower() for i in range(0, 12, 2))
+        nat_colon = ':'.join(nat_raw[i:i+2].lower() for i in range(0, 12, 2))
+        return dom_raw, nat_raw, dom_colon, nat_colon
+
+    @staticmethod
+    def _to_win_path(path_str):
+        if Utils.is_wsl():
+            import subprocess
+            res = subprocess.run(['wslpath', '-w', str(path_str)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if res.returncode == 0:
+                return res.stdout.strip()
+        return str(path_str)
+
+    def _create_hyperv_folder(self):
+        lab_provider_path = GoadPath.get_lab_provider_path(self.lab_name, self.provider_name)
+        if not os.path.isdir(lab_provider_path):
+            raise ProviderPathNotFound(f'Hyper-V provider path not found: {lab_provider_path}')
+
+        lab_env = Environment(loader=FileSystemLoader(lab_provider_path))
+        lab_vms_rendered = lab_env.get_template('vms.json').render(
+            lab_name=self.lab_name,
+            ip_range=self.ip_range,
+            instance_id=self.instance_id
+        )
+        vms = json.loads(lab_vms_rendered)
+
+        # Merge VMs and render cloud-init templates from enabled extensions
+        for extension in self.extensions:
+            ext_provider_folder = GoadPath.get_extension_providers_provider_path(extension, self.provider_name)
+            ext_vms_path = os.path.join(ext_provider_folder, 'vms.json')
+            if os.path.isfile(ext_vms_path):
+                ext_env = Environment(loader=FileSystemLoader(ext_provider_folder))
+                ext_rendered = ext_env.get_template('vms.json').render(
+                    lab_name=self.lab_name,
+                    ip_range=self.ip_range,
+                    instance_id=self.instance_id
+                )
+                ext_vms = json.loads(ext_rendered)
+                vms.extend(ext_vms)
+
+                # Render cloud-init templates if present
+                cloudinit_src = os.path.join(ext_provider_folder, 'cloudinit')
+                if os.path.isdir(cloudinit_src):
+                    ci_env = Environment(loader=FileSystemLoader(cloudinit_src))
+                    for ext_vm in ext_vms:
+                        if ext_vm.get('os') == 'linux':
+                            dom_raw, nat_raw, dom_colon, nat_colon = self._derive_hyperv_macs(ext_vm['ip'])
+                            ci_dest = os.path.join(self.instance_provider_path, 'cloudinit', ext_vm['key'])
+                            os.makedirs(ci_dest, exist_ok=True)
+                            for ci_file in Utils.list_files(cloudinit_src):
+                                ci_content = ci_env.get_template(ci_file).render(
+                                    lab_name=self.lab_name,
+                                    ip_range=self.ip_range,
+                                    instance_id=self.instance_id,
+                                    vm=ext_vm,
+                                    mac_domain=dom_raw,
+                                    mac_nat=nat_raw,
+                                    mac_domain_colon=dom_colon,
+                                    mac_nat_colon=nat_colon
+                                )
+                                with open(os.path.join(ci_dest, ci_file), mode='w', encoding='utf-8', newline='\n') as f:
+                                    f.write(ci_content)
+
+        # Attach deterministic MACs to all VMs
+        for vm in vms:
+            dom_raw, nat_raw, dom_colon, nat_colon = self._derive_hyperv_macs(vm['ip'])
+            vm['mac_domain'] = dom_raw
+            vm['mac_nat'] = nat_raw
+            vm['mac_domain_colon'] = dom_colon
+            vm['mac_nat_colon'] = nat_colon
+
+        default_vm_root = self._to_win_path(os.path.join(GoadPath.get_project_path(), 'hyperv-vms'))
+        default_win_base = default_vm_root.rstrip('\\') + '\\base\\win2019-base.vhdx'
+        default_ubuntu_base = default_vm_root.rstrip('\\') + '\\base\\ubuntu-22.04-cloudimg.img'
+        winrm_script = self._to_win_path(os.path.join(GoadPath.get_project_path(), 'vagrant', 'ConfigureRemotingForAnsible.ps1'))
+
+        spec = {
+            'lab_name': self.lab_name,
+            'instance_id': self.instance_id,
+            'ip_range': self.ip_range,
+            'vm_root_path': self.config.get_value('hyperv', 'vm_root_path', fallback=default_vm_root),
+            'win2019_base_vhdx': self.config.get_value('hyperv', 'win2019_base_vhdx', fallback=default_win_base),
+            'ubuntu_base_img': self.config.get_value('hyperv', 'ubuntu_base_img', fallback=default_ubuntu_base),
+            'nat_switch': self.config.get_value('hyperv', 'nat_switch', fallback='Default Switch'),
+            'winrm_script': winrm_script,
+            'vms': vms,
+        }
+
+        vms_json_file = os.path.join(self.instance_provider_path, 'vms.json')
+        with open(vms_json_file, mode='w', encoding='utf-8', newline='\n') as f:
+            json.dump(spec, f, indent=2)
+            Log.success(f'Instance Hyper-V spec created : {Utils.get_relative_path(vms_json_file)}')
+
+        template_dir = GoadPath.get_template_path(self.provider_name)
+        tpl_env = Environment(loader=FileSystemLoader(template_dir))
+        for template_name in Utils.list_files(template_dir):
+            rendered = tpl_env.get_template(template_name).render(
+                lab_name=self.lab_name,
+                instance_id=self.instance_id,
+                ip_range=self.ip_range,
+                provider_name=self.provider_name,
+                config=self.config
+            )
+            dest_file = os.path.join(self.instance_provider_path, template_name)
+            with open(dest_file, mode='w', encoding='utf-8') as f:
+                f.write(rendered)
+                Log.success(f'Instance Hyper-V file created : {Utils.get_relative_path(dest_file)}')
 
     def _create_provisioning_lab_inventory(self, inventory_file):
         Log.info(f'Create lab provisioning file {inventory_file}')

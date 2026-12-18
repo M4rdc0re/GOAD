@@ -1,8 +1,31 @@
 # GOAD Completo + LX01 en Hyper-V (Runbook de Regeneración desde 0)
 
-Este directorio contiene todos los scripts y configuraciones necesarios para desplegar y aprovisionar **GOAD completo (5 VMs Windows + LX01 Linux)** en Hyper-V desde cero, incorporando automáticamente todos los parches de los fallos detectados durante el montaje y uso del laboratorio.
+Ahora `hyperv` está integrado como **proveedor nativo en `goad.py`** (soportando `GOAD`, `GOAD-Light`, `GOAD-Mini` y las extensiones `lx01` y `exchange`, con `set_ip_range` dinámico). También se mantienen en esta carpeta los scripts standalone equivalentes.
 
-> **Nota sobre discos base:** la carpeta `hyperv-vms/` está excluida de Git por tamaño (`.vhdx`/`.img`/`.iso`). Al clonar este repositorio en otro equipo solo necesitarás volver a colocar `D:\GOAD\hyperv-vms\base\win2019-base.vhdx` (`ubuntu-22.04-cloudimg.img` se descarga sola con `prepare_lx01_media.sh`).
+### Opción recomendada: flujo nativo desde `goad.py` (en WSL abierto como Administrador)
+
+```bash
+cd /mnt/d/GOAD
+source ~/.goad/.venv/bin/activate
+python3 goad.py
+```
+
+Dentro de la consola interactiva de `goad.py`:
+```text
+set_lab GOAD
+set_provider hyperv
+set_ip_range 192.168.57
+set_extensions lx01
+check
+install
+```
+*(O en una sola línea CLI: `python3 goad.py -t install -l GOAD -p hyperv -ip 192.168.57 -m local -e lx01`.)*
+
+Comandos de gestión soportados nativamente por `hyperv` en `goad.py`: `check`, `install`, `provide`, `provision_lab`, `install_extension`, `status`, `start`, `stop`, `start_vm <key>`, `stop_vm <key>`, `snapshot`, `reset`, `destroy`, `delete`.
+
+---
+
+> **Nota sobre discos base:** la carpeta `hyperv-vms/` está excluida de Git por tamaño (`.vhdx`/`.img`/`.iso`). Al clonar este repositorio en otro equipo solo necesitarás volver a colocar `D:\GOAD\hyperv-vms\base\win2019-base.vhdx` (`ubuntu-22.04-cloudimg.img` se descarga sola con `prepare_lx01_media.sh` o automáticamente desde `HypervProvider`).
 
 ---
 

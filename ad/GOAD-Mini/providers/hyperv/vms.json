@@ -1,0 +1,10 @@
+[
+  {
+    "key": "dc01",
+    "name": "{{lab_name}}-DC01",
+    "ip": "{{ip_range}}.10",
+    "os": "windows",
+    "cpus": 2,
+    "memory_mb": 3000
+  }
+]
