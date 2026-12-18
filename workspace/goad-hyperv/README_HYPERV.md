@@ -47,14 +47,29 @@ Comandos de gestión soportados nativamente por `hyperv` en `goad.py`: `check`, 
 
 ## 2. Requisitos previos
 
-1. **Imágenes base en `D:\GOAD\hyperv-vms\base\`:**
-   - `win2019-base.vhdx` (disco base Windows Server 2019 con usuario `vagrant`/`vagrant`).
-   - `ubuntu-22.04-cloudimg.img` (si falta, `prepare_lx01_media.sh` la descarga automáticamente).
-2. **WSL (Kali/Ubuntu) con utilidades:**
-   - Entorno virtual de GOAD en `~/.goad/.venv` (con Ansible instalado).
-   - Paquetes: `qemu-img` (`qemu-utils`), `genisoimage` y `sshpass`.
+Para completar la instalación desde cero sin errores necesitas:
+
+1. **Hardware recomendado en el host:**
+   - **RAM:** 24–32 GB para **GOAD completo + `LX01`** (las 6 VMs reservan **21 GB de RAM estática**: 3+3+3+6+5+1 GB; `GOAD-Light` requiere ~12 GB; añadir `exchange` suma 8–12 GB extra).
+   - **Disco libre:** >= 100–120 GB en la unidad de `hyperv-vms/` (~17 GB del disco base `win2019-base.vhdx` + discos diferenciales + checkpoints).
+   - **CPU:** virtualización por hardware activada en BIOS/UEFI (VT-x / AMD-V).
+2. **Windows y Hyper-V:**
+   - Windows 10/11 Pro, Enterprise o Education con la característica **Hyper-V** y **Herramientas de administración de Hyper-V (módulo PowerShell)** habilitadas, además del switch **`Default Switch`** activo.
+   - **Privilegios de Administrador:** abrir la terminal de **WSL** (para `goad.py`) o **PowerShell** como Administrador para crear switches, VMs y usar PowerShell Direct.
+   - **Conexión a Internet** durante el despliegue (descarga de dependencias de GOAD, `apt` en `LX01` y activación de la evaluación de 180 días de Windows Server).
+3. **Imágenes base en `D:\GOAD\hyperv-vms\base\`:**
+   - `win2019-base.vhdx` (**obligatoria**): imagen base Windows Server 2019 con Sysprep (`<SkipRearm>0</SkipRearm>`) y cuenta administradora local `vagrant` / `vagrant` (p. ej. obtenida de la box `StefanScherer/windows_2019` y convertida a VHDX con `Convert-VHD`).
+   - `ubuntu-22.04-cloudimg.img` *(solo para `lx01`)*: si falta, tanto `HypervProvider` como `prepare_lx01_media.sh` la descargan automáticamente.
+   - *(Si usas otra ruta distinta de `D:\GOAD\hyperv-vms`, ajústala en la sección `[hyperv]` de `~/.goad/goad.ini`: `vm_root_path`, `win2019_base_vhdx`, `ubuntu_base_img` y `nat_switch`.)*
+4. **WSL2 (Kali o Ubuntu) con utilidades y entorno Ansible:**
+   - Paquetes del sistema en WSL:
      ```bash
-     sudo apt update && sudo apt install -y qemu-utils genisoimage sshpass
+     sudo apt update && sudo apt install -y python3 python3-venv python3-pip qemu-utils genisoimage sshpass curl
+     ```
+   - Entorno virtual `~/.goad/.venv` con Ansible y las colecciones (`ansible.windows`, `community.general`, `community.windows`): se instala automáticamente al ejecutar `./goad.sh` por primera vez:
+     ```bash
+     cd /mnt/d/GOAD
+     ./goad.sh -t check -l GOAD -p hyperv
      ```
 
 ---
