@@ -56,19 +56,21 @@ Comandos de gestión soportados nativamente por `hyperv` en `goad.py`: `check`, 
 
 ---
 
-## 1. Topología del laboratorio (`192.168.57.0/24`)
+## 1. Topología del laboratorio (ejemplo con `192.168.57.0/24`)
 
-- **Switch interno:** `GOAD-Switch` (gateway en host Windows: `192.168.57.1/24`)
+- **Switch interno:** `GOAD-Switch` (si ya existe en otra subred, `goad.py` crea `GOAD-Switch-<ip_range>`; gateway en host Windows: `<ip_range>.1/24`)
 - **Switch de salida a Internet:** `Default Switch` (2ª NIC NAT en todas las VMs)
 
-| VM Hyper-V | Hostname / Dominio | IP interna (`Ethernet` / `eth0`) | MAC dominio | MAC NAT | Recursos | Rol |
-|---|---|---|---|---|---|---|
-| `GOAD-DC01` | `kingslanding.sevenkingdoms.local` | `192.168.57.10` | `00:15:5d:57:01:10` | `00:15:5d:57:02:10` | 2 vCPU, 3000 MB | DC raíz + ADCS + DNS |
-| `GOAD-DC02` | `winterfell.north.sevenkingdoms.local` | `192.168.57.11` | `00:15:5d:57:01:11` | `00:15:5d:57:02:11` | 2 vCPU, 3000 MB | DC subdominio `north` |
-| `GOAD-DC03` | `meereen.essos.local` | `192.168.57.12` | `00:15:5d:57:01:12` | `00:15:5d:57:02:12` | 2 vCPU, 3000 MB | DC bosque `essos.local` + trust |
-| `GOAD-SRV02` | `castelblack.north.sevenkingdoms.local` | `192.168.57.22` | `00:15:5d:57:01:22` | `00:15:5d:57:02:22` | 2 vCPU, 6000 MB | IIS + MSSQL + WebDAV |
-| `GOAD-SRV03` | `braavos.essos.local` | `192.168.57.23` | `00:15:5d:57:01:23` | `00:15:5d:57:02:23` | 2 vCPU, 5000 MB | ADCS + MSSQL + WebDAV |
-| `GOAD-LX01` | `dragonstone.sevenkingdoms.local` | `192.168.57.32` | `00:15:5d:57:01:32` | `00:15:5d:57:02:32` | 2 vCPU, 1024 MB + 1 GB swap | Ubuntu 22.04 unido a AD |
+| VM Hyper-V | Hostname / Dominio | IP interna (`Ethernet` / `eth0`) | Recursos | Rol |
+|---|---|---|---|---|
+| `GOAD-DC01` | `kingslanding.sevenkingdoms.local` | `<ip_range>.10` | 2 vCPU, 3000 MB | DC raíz + ADCS + DNS |
+| `GOAD-DC02` | `winterfell.north.sevenkingdoms.local` | `<ip_range>.11` | 2 vCPU, 3000 MB | DC subdominio `north` |
+| `GOAD-DC03` | `meereen.essos.local` | `<ip_range>.12` | 2 vCPU, 3000 MB | DC bosque `essos.local` + trust |
+| `GOAD-SRV02` | `castelblack.north.sevenkingdoms.local` | `<ip_range>.22` | 2 vCPU, 6000 MB | IIS + MSSQL + WebDAV |
+| `GOAD-SRV03` | `braavos.essos.local` | `<ip_range>.23` | 2 vCPU, 5000 MB | ADCS + MSSQL + WebDAV |
+| `GOAD-LX01` | `dragonstone.sevenkingdoms.local` | `<ip_range>.32` | 2 vCPU, 1024 MB + 1 GB swap | Ubuntu 22.04 unido a AD |
+
+*(Las MACs de dominio y NAT se asignan de forma determinista con prefijo Hyper-V `00:15:5d`: en `goad.py` derivadas en hexadecimal del 3.º y 4.º octeto del rango elegido, p. ej. `00:15:5d:39:01:0a` / `00:15:5d:39:02:0a` para `192.168.57.10`; en `deploy_goad_full.ps1` fijas para `192.168.57`.)*
 
 ---
 
@@ -93,39 +95,45 @@ Para completar la instalación desde cero sin errores necesitas:
      ```bash
      sudo apt update && sudo apt install -y python3 python3-venv python3-pip qemu-utils genisoimage sshpass curl
      ```
-   - Entorno virtual `~/.goad/.venv` con Ansible y las colecciones (`ansible.windows`, `community.general`, `community.windows`): se instala automáticamente al ejecutar `./goad.sh` por primera vez:
+   - Entorno virtual `~/.goad/.venv` con Ansible y las colecciones (`ansible.windows`, `community.general`, `community.windows`): se instala automáticamente al ejecutar `./goad.sh` por primera vez desde la raíz del repositorio:
      ```bash
-     cd /mnt/d/GOAD
+     cd <ruta-repo-GOAD>
      ./goad.sh -t check -l GOAD -p hyperv
      ```
 
 ---
 
-## 3. Procedimiento completo de regeneración desde 0
+## 3. Alternativa standalone (sin `goad.py`, usando scripts directos en `192.168.57.0/24`)
+
+Si prefieres lanzar el despliegue paso a paso sin usar la consola de `goad.py`:
 
 ### Paso 0 (solo si quieres destruir las VMs anteriores y empezar limpio)
-En **PowerShell como Administrador**:
+En **PowerShell como Administrador** (desde la raíz del repositorio, sustituyendo `$GoadRoot` si usas otra ruta):
 ```powershell
+$GoadRoot = (Get-Location).Path
 $vms = @("GOAD-DC01","GOAD-DC02","GOAD-DC03","GOAD-SRV02","GOAD-SRV03","GOAD-LX01","GOAD-Light-DC01","GOAD-Light-DC02","GOAD-Light-SRV02")
 foreach ($v in $vms) {
     if (Get-VM -Name $v -ErrorAction SilentlyContinue) {
         Stop-VM -Name $v -TurnOff -Force -ErrorAction SilentlyContinue
         Remove-VM -Name $v -Force
     }
-    Remove-Item -Path "D:\GOAD\hyperv-vms\$v" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path "$GoadRoot\hyperv-vms\$v" -Recurse -Force -ErrorAction SilentlyContinue
 }
 ```
-*(No borra `D:\GOAD\hyperv-vms\base\`.)*
+*(No borra `<proyecto>\hyperv-vms\base\`.)*
 
-### Paso 1: Generar disco y `seed.iso` de `GOAD-LX01` (en WSL)
+### Paso 1: Preparar imágenes base y `seed.iso` (en WSL, desde la raíz del repo)
 ```bash
-bash /mnt/d/GOAD/workspace/goad-hyperv/prepare_lx01_media.sh
-```
-*(Usa `--force-disk` si ya existía `GOAD-LX01.vhdx` y quieres regenerarlo desde cero.)*
+# Descarga y convierte win2019-base.vhdx si no existe todavia:
+bash workspace/goad-hyperv/prepare_win2019_base.sh
 
-### Paso 2: Crear y configurar las 6 VMs en Hyper-V (PowerShell como Administrador)
+# Genera GOAD-LX01.vhdx y seed.iso (usa --force-disk para regenerar el disco):
+bash workspace/goad-hyperv/prepare_lx01_media.sh
+```
+
+### Paso 2: Crear y configurar las 6 VMs en Hyper-V (PowerShell como Administrador, desde la raíz del repo)
 ```powershell
-powershell -ExecutionPolicy Bypass -File D:\GOAD\workspace\goad-hyperv\deploy_goad_full.ps1 -TakePreProvisionCheckpoint
+powershell -ExecutionPolicy Bypass -File .\workspace\goad-hyperv\deploy_goad_full.ps1 -TakePreProvisionCheckpoint
 ```
 Este único script:
 - Configura `GOAD-Switch` (`192.168.57.1/24`).
@@ -134,22 +142,22 @@ Este único script:
 - Verifica TCP `5986` en las 5 VMs Windows y TCP `22` en `GOAD-LX01`.
 - Si pasas `-TakePreProvisionCheckpoint`, toma un checkpoint `GOAD-PreProvision` limpio antes de Ansible.
 
-### Paso 3: Aprovisionar las 5 VMs Windows con Ansible (en WSL)
+### Paso 3: Aprovisionar las 5 VMs Windows con Ansible (en WSL, desde la raíz del repo)
 ```bash
-bash /mnt/d/GOAD/workspace/goad-hyperv/provision.sh
+bash workspace/goad-hyperv/provision.sh
 ```
 Si algún playbook falla puntualmente, puedes reanudar exactamente desde ese playbook:
 ```bash
-bash /mnt/d/GOAD/workspace/goad-hyperv/provision.sh ad-trusts.yml
+bash workspace/goad-hyperv/provision.sh ad-trusts.yml
 ```
 
-### Paso 4: Unir y optimizar `GOAD-LX01` (en WSL)
+### Paso 4: Unir y optimizar `GOAD-LX01` (en WSL, desde la raíz del repo)
 ```bash
-bash /mnt/d/GOAD/workspace/goad-hyperv/provision_lx01.sh
+bash workspace/goad-hyperv/provision_lx01.sh
 ```
-Ejecuta `extensions/lx01/ansible/install.yml` y, automáticamente al terminar, lanza `fix_lx01_post_provision.sh` para aplicar y verificar todos los parches de Kerberos, SSSD, DNS/hosts, SSH y swap.
+Ejecuta `extensions/lx01/ansible/install.yml` (que ya incluye los parches de Kerberos, SSSD, DNS/hosts, keepalive SSH y swap) y verifica el estado final con `fix_lx01_post_provision.sh`.
 
-*(También puedes re-ejecutar `bash /mnt/d/GOAD/workspace/goad-hyperv/fix_lx01_post_provision.sh` de forma independiente en cualquier momento.)*
+*(También puedes re-ejecutar `bash workspace/goad-hyperv/fix_lx01_post_provision.sh` de forma independiente en cualquier momento.)*
 
 ### Paso 5 (recomendado): Tomar checkpoint limpio final
 En **PowerShell como Administrador**, una vez verificado el laboratorio:
@@ -164,45 +172,54 @@ $vms | ForEach-Object { Checkpoint-VM -Name $_ -SnapshotName "GOAD-Clean" }
 
 | # | Fallo detectado | Causa raíz | Solución integrada |
 |---|---|---|---|
-| 1 | **VMs sin salida a Internet al crear `GOAD-NAT`** | Windows solo permite un objeto `NetNat` activo simultáneamente (ya existía otro en el host). | `deploy_goad_full.ps1` añade una 2ª NIC (`Default Switch`) a todas las VMs desde su creación y elimina el gateway por defecto de `Ethernet`. |
-| 2 | **NICs intercambiadas (`Ethernet` ↔ `Ethernet 2`) en DC03 e IPs NAT en AD DNS** | Windows asignaba nombres arbitrarios al detectar 2 NICs y registraba la IP `172.x` de `Default Switch` en DNS, rompiendo `ad-trusts.yml`. | `deploy_goad_full.ps1` identifica cada NIC por MAC exacta, la renombra a `Ethernet` (dominio) y `Ethernet 2` (NAT), y fija `RegisterThisConnectionsAddress = $false` en `Ethernet 2`. |
-| 3 | **Cuelgues de SSH de 31 s a 92 s en `LX01`** | DC01 carece de zona inversa y tarda ~4,5 s en devolver `SERVFAIL` a cada PTR; `/etc/resolv.conf` tenía `192.168.57.10` duplicado (`netplan` + `resolved.conf`); `cloud-init` (`manage_etc_hosts: true`) borraba `/etc/hosts` al reiniciar; cada 15 min SSSD (`sssd_be`, monohilo) ejecutaba 2 `getnameinfo()` síncronos en `SASL: GSSAPI client step 1` bloqueando toda autenticación SSH ~31–92 s. | `lx01-cloudinit/user-data` fija `manage_etc_hosts: false` y pre-siembra `/etc/hosts`. `fix_lx01_post_provision.sh` (ejecutado por `provision_lx01.sh`) configura `rdns = false`, `dns_canonicalize_hostname = false` y `udp_preference_limit = 0` en `/etc/krb5.conf`; `ldap_sasl_canonicalize = false`, `dyndns_update = False`, `ad_gpo_access_control = permissive` y `timeout = 30` en `/etc/sssd/sssd.conf`; añade los DCs a `/etc/hosts` y `hosts.debian.tmpl`; y elimina el `DNS=` duplicado en `/etc/systemd/resolved.conf`. |
-| 4 | **Errores continuos de sockets SSSD en `journalctl`** | `sssd.conf` definía `services = nss, pam` mientras `systemd` intentaba activar por socket `sssd-pam.socket`, `sssd-pam-priv.socket` y `sssd-nss.socket`. | `fix_lx01_post_provision.sh` deshabilita y resetea esos 3 sockets. |
-| 5 | **Ballooning agresivo a ~509 MB sin swap en `LX01`** | Dynamic Memory de Hyper-V reducía la RAM de `LX01` al mínimo (512 MB) con 0 swap (`hv_balloon: Balloon floor reached`). | `deploy_goad_full.ps1` fija RAM estática (1024 MB con `-StaticMemory` y `Set-VMMemory -DynamicMemoryEnabled $false`) y 2 vCPU; `user-data` y `fix_lx01_post_provision.sh` crean `/swapfile` de 1 GB con `vm.swappiness=10`. |
-| 6 | **Cortes/cuelgues en sesiones SSH inactivas** | `ClientAliveInterval` estaba a `0` en `sshd_config`. | `user-data` y `fix_lx01_post_provision.sh` crean `/etc/ssh/sshd_config.d/99-keepalive.conf` con `ClientAliveInterval 60` y `ClientAliveCountMax 3`. |
+| 1 | **VMs sin salida a Internet al crear `GOAD-NAT`** | Windows solo permite un objeto `NetNat` activo simultáneamente (ya existía otro en el host). | `template/provider/hyperv/hyperv.ps1` (`goad.py`) y `deploy_goad_full.ps1` añaden una 2ª NIC (`Default Switch`) a todas las VMs desde su creación y eliminan el gateway por defecto de `Ethernet`. |
+| 2 | **NICs intercambiadas (`Ethernet` ↔ `Ethernet 2`) en DC03 e IPs NAT en AD DNS** | Windows asignaba nombres arbitrarios al detectar 2 NICs y registraba la IP `172.x` de `Default Switch` en DNS, rompiendo `ad-trusts.yml` (`data.yml` detecta los nombres con `run_once` en `dc01`). | `template/provider/hyperv/hyperv.ps1` y `deploy_goad_full.ps1` identifican cada NIC por MAC exacta, la renombran a `Ethernet` (dominio) y `Ethernet 2` (NAT), y fijan `RegisterThisConnectionsAddress = $false` en `Ethernet 2`. |
+| 3 | **Cuelgues de SSH de 31 s a 92 s en `LX01`** | DC01 carece de zona inversa y tarda ~4,5 s en devolver `SERVFAIL` a cada PTR; `/etc/resolv.conf` tenía el DNS duplicado (`netplan` + `resolved.conf`); `cloud-init` (`manage_etc_hosts: true`) borraba `/etc/hosts` al reiniciar; cada 15 min SSSD (`sssd_be`, monohilo) ejecutaba 2 `getnameinfo()` síncronos en `SASL: GSSAPI client step 1` bloqueando toda autenticación SSH ~31–92 s. | Las plantillas `cloud-init` (`extensions/lx01/providers/hyperv/cloudinit/` y `lx01-cloudinit/`) fijan `manage_etc_hosts: false`, `use-dns: false` en `nat0` y pre-siembran `/etc/hosts`. Tanto `extensions/lx01/ansible/install.yml` (flujo `goad.py`) como `fix_lx01_post_provision.sh` configuran `rdns = false`, `dns_canonicalize_hostname = false` y `udp_preference_limit = 0` en `/etc/krb5.conf`; `ldap_sasl_canonicalize = false`, `dyndns_update = False`, `ad_gpo_access_control = permissive` y `timeout = 30` en `/etc/sssd/sssd.conf`; persisten los DCs en `/etc/hosts` y `hosts.debian.tmpl`; y eliminan el `DNS=` duplicado en `/etc/systemd/resolved.conf`. |
+| 4 | **Errores continuos de sockets SSSD en `journalctl`** | `sssd.conf` definía `services = nss, pam` mientras `systemd` intentaba activar por socket `sssd-pam.socket`, `sssd-pam-priv.socket` y `sssd-nss.socket`. | `extensions/lx01/ansible/install.yml` y `fix_lx01_post_provision.sh` deshabilitan y resetean esos 3 sockets. |
+| 5 | **Ballooning agresivo a ~509 MB sin swap en `LX01`** | Dynamic Memory de Hyper-V reducía la RAM de `LX01` al mínimo (512 MB) con 0 swap (`hv_balloon: Balloon floor reached`). | `template/provider/hyperv/hyperv.ps1` y `deploy_goad_full.ps1` fijan RAM estática (1024 MB con `-StaticMemory` y `Set-VMMemory -DynamicMemoryEnabled $false`) y 2 vCPU; `user-data`, `install.yml` y `fix_lx01_post_provision.sh` crean `/swapfile` de 1 GB con `vm.swappiness=10`. |
+| 6 | **Cortes/cuelgues en sesiones SSH inactivas** | `ClientAliveInterval` estaba a `0` en `sshd_config`. | `user-data`, `install.yml` y `fix_lx01_post_provision.sh` crean `/etc/ssh/sshd_config.d/99-keepalive.conf` con `ClientAliveInterval 60` y `ClientAliveCountMax 3`. |
 
 ---
 
-## 5. Resumen de ficheros en esta carpeta
+## 5. Resumen de ficheros
 
-- **Flujo principal (usar estos para regenerar de 0):**
-  - `deploy_goad_full.ps1` — Despliegue Hyper-V unificado de las 6 VMs.
-  - `prepare_win2019_base.sh` — Descarga y convierte `win2019-base.vhdx` desde cero (si usas el flujo standalone).
+- **Flujo principal recomendado (`goad.py` nativo):**
+  - `goad/provider/hyperv/hyperv.py` — Proveedor nativo `HypervProvider` (auto-descarga de `win2019-base.vhdx` y Ubuntu 22.04, gestión completa de VMs).
+  - `template/provider/hyperv/hyperv.ps1` — Controlador PowerShell Hyper-V parametrizado por instancia (`install`, `start`, `stop`, `status`, `snapshot`, `reset`, `destroy`).
+  - `ad/{GOAD,GOAD-Light,GOAD-Mini}/providers/hyperv/` — Definiciones `vms.json` e `inventory` dinámicos.
+  - `extensions/lx01/providers/hyperv/` y `extensions/lx01/ansible/install.yml` — Plantillas `cloud-init` dinámicas y parches anti-cuelgues integrados en Ansible.
+  - `extensions/exchange/providers/hyperv/vms.json` — Soporte Hyper-V para la extensión `exchange`.
+- **Flujo alternativo standalone (`workspace/goad-hyperv/`):**
+  - `deploy_goad_full.ps1` — Despliegue Hyper-V unificado de las 6 VMs (`192.168.57.0/24`).
+  - `prepare_win2019_base.sh` — Descarga y convierte `win2019-base.vhdx` desde cero.
   - `prepare_lx01_media.sh` — Genera `GOAD-LX01.vhdx` y `seed.iso`.
   - `provision.sh` — Aprovisiona las 5 VMs Windows con Ansible.
-  - `provision_lx01.sh` — Aprovisiona `GOAD-LX01` con Ansible y aplica `fix_lx01_post_provision.sh`.
+  - `provision_lx01.sh` — Aprovisiona `GOAD-LX01` con Ansible y verifica `fix_lx01_post_provision.sh`.
   - `fix_lx01_post_provision.sh` — Parches idempotentes de Kerberos/SSSD/DNS/SSH/swap para `LX01`.
-  - `inventory` y `lx01_inventory` — Inventarios de Ansible para `192.168.57.0/24`.
-  - `lx01-cloudinit/` — `user-data`, `meta-data`, `network-config` para `seed.iso`.
+  - `inventory`, `lx01_inventory` y `lx01-cloudinit/` — Inventarios y plantillas cloud-init para `192.168.57.0/24`.
 - **Scripts históricos (mantenidos solo como referencia):**
-  - `deploy_goad_expand.ps1`, `deploy_lx01.ps1`, `fix_dc03_nics.ps1` (ya absorbidos por `deploy_goad_full.ps1`).
+  - `deploy_goad_expand.ps1`, `deploy_lx01.ps1`, `fix_dc03_nics.ps1` (ya absorbidos por `hyperv.ps1` y `deploy_goad_full.ps1`).
 
 ---
 
 ## 6. Licencias de evaluación de Windows (180 días y `slmgr /rearm`)
 
-- **Al regenerar desde 0:** `D:\GOAD\hyperv-vms\base\win2019-base.vhdx` está marcada como solo lectura y fue preparada con Sysprep (`<SkipRearm>0</SkipRearm>`). Cada vez que despliegas VMs nuevas con discos diferenciales y salida a Internet por `Default Switch`, Windows Server 2019 Evaluation activa automáticamente un periodo limpio de **180 días** con **5 rearms** disponibles.
+- **Al regenerar desde 0:** `<proyecto>\hyperv-vms\base\win2019-base.vhdx` está marcada como solo lectura y fue preparada con Sysprep (`<SkipRearm>0</SkipRearm>`). Cada vez que despliegas VMs nuevas con discos diferenciales y salida a Internet por `Default Switch`, Windows Server 2019 Evaluation activa automáticamente un periodo limpio de **180 días** con **5 rearms** disponibles.
 - **Extender 180 días sin regenerar el laboratorio (hasta 5 veces más, ~3 años en total):**
 
-  Comprobar días y rearms restantes desde WSL:
+  Desde la raíz del repo en WSL (sustituye `INV` por `workspace/<instance_id>/inventory` si desplegaste con `goad.py`, o `workspace/goad-hyperv/inventory` si usaste el flujo standalone):
+
+  Comprobar días y rearms restantes:
   ```bash
   source ~/.goad/.venv/bin/activate
-  ansible -i /mnt/d/GOAD/ad/GOAD/data/inventory -i /mnt/d/GOAD/workspace/goad-hyperv/inventory -i /mnt/d/GOAD/globalsettings.ini domain -m ansible.windows.win_shell -a "cscript //nologo C:\Windows\System32\slmgr.vbs /dli"
+  INV="workspace/<instance_id>/inventory"   # o workspace/goad-hyperv/inventory
+  ansible -i ad/GOAD/data/inventory -i "$INV" -i globalsettings.ini domain -m ansible.windows.win_shell -a "cscript //nologo C:\Windows\System32\slmgr.vbs /dli"
   ```
 
   Renovar otros 180 días y reiniciar las 5 VMs Windows:
   ```bash
   source ~/.goad/.venv/bin/activate
-  ansible -i /mnt/d/GOAD/ad/GOAD/data/inventory -i /mnt/d/GOAD/workspace/goad-hyperv/inventory -i /mnt/d/GOAD/globalsettings.ini domain -m ansible.windows.win_shell -a "slmgr /rearm"
-  ansible -i /mnt/d/GOAD/ad/GOAD/data/inventory -i /mnt/d/GOAD/workspace/goad-hyperv/inventory -i /mnt/d/GOAD/globalsettings.ini domain -m ansible.windows.win_reboot
+  INV="workspace/<instance_id>/inventory"   # o workspace/goad-hyperv/inventory
+  ansible -i ad/GOAD/data/inventory -i "$INV" -i globalsettings.ini domain -m ansible.windows.win_shell -a "slmgr /rearm"
+  ansible -i ad/GOAD/data/inventory -i "$INV" -i globalsettings.ini domain -m ansible.windows.win_reboot
   ```
