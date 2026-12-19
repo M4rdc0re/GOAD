@@ -51,3 +51,9 @@ class Provider(ABC):
     def restart_vm(self, vm_name):
         self.stop_vm(vm_name)
         self.start_vm(vm_name)
+
+    def remove_nat(self):
+        return True
+
+    def post_install(self):
+        return True

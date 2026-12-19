@@ -11,6 +11,7 @@ ethernets:
   nat0:
     match:
       macaddress: "{{mac_nat_colon}}"
+    optional: true
     dhcp4: true
     dhcp4-overrides:
       use-dns: false

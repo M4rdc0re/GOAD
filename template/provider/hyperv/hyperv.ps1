@@ -6,7 +6,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("install", "start", "stop", "status", "destroy", "snapshot", "reset", "start_vm", "stop_vm", "destroy_vm")]
+    [ValidateSet("install", "start", "stop", "status", "destroy", "snapshot", "reset", "start_vm", "stop_vm", "destroy_vm", "remove_nat")]
     [string]$Action,
 
     [string]$VmName = ""
@@ -226,8 +226,10 @@ function Invoke-Install {
                 exit 1
             }
 
-            $domMac = ((Get-VMNetworkAdapter -VMName $name | Where-Object { $_.SwitchName -eq $switchName } | Select-Object -First 1).MacAddress -replace '[-:]', '').ToUpperInvariant()
-            $natMac = ((Get-VMNetworkAdapter -VMName $name | Where-Object { $_.SwitchName -eq $natSwitch } | Select-Object -First 1).MacAddress -replace '[-:]', '').ToUpperInvariant()
+            $domAdapter = Get-VMNetworkAdapter -VMName $name | Where-Object { $_.SwitchName -eq $switchName } | Select-Object -First 1
+            $natAdapter = Get-VMNetworkAdapter -VMName $name | Where-Object { $_.SwitchName -eq $natSwitch } | Select-Object -First 1
+            $domMac = if ($domAdapter) { ($domAdapter.MacAddress -replace '[-:]', '').ToUpperInvariant() } else { "" }
+            $natMac = if ($natAdapter) { ($natAdapter.MacAddress -replace '[-:]', '').ToUpperInvariant() } else { "" }
 
             $inetOk = Invoke-Command -VMName $name -Credential $activeCred -ArgumentList $vmIP, $domMac, $natMac, $configureScriptContent -ScriptBlock {
                 param($TargetIP, $DomMacClean, $NatMacClean, $ScriptBody)
@@ -237,17 +239,24 @@ function Invoke-Install {
                 Start-Sleep -Seconds 2
 
                 $domNic = Get-NetAdapter | Where-Object { ($_.MacAddress -replace '[-:]', '').ToUpperInvariant() -eq $DomMacClean } | Select-Object -First 1
-                $natNic = Get-NetAdapter | Where-Object { ($_.MacAddress -replace '[-:]', '').ToUpperInvariant() -eq $NatMacClean } | Select-Object -First 1
                 if (-not $domNic) { throw "Domain adapter with MAC $DomMacClean not found" }
-                if (-not $natNic) { throw "NAT adapter with MAC $NatMacClean not found" }
 
-                if ($domNic.Name -ne "Ethernet" -or $natNic.Name -ne "Ethernet 2") {
-                    Rename-NetAdapter -Name $domNic.Name -NewName "GOAD_TMP_DOM"
-                    Rename-NetAdapter -Name $natNic.Name -NewName "GOAD_TMP_NAT"
-                    Rename-NetAdapter -Name "GOAD_TMP_DOM" -NewName "Ethernet"
-                    Rename-NetAdapter -Name "GOAD_TMP_NAT" -NewName "Ethernet 2"
+                $natNic = $null
+                if ($NatMacClean) {
+                    $natNic = Get-NetAdapter | Where-Object { ($_.MacAddress -replace '[-:]', '').ToUpperInvariant() -eq $NatMacClean } | Select-Object -First 1
+                    if (-not $natNic) { throw "NAT adapter with MAC $NatMacClean not found" }
+
+                    if ($domNic.Name -ne "Ethernet" -or $natNic.Name -ne "Ethernet 2") {
+                        Rename-NetAdapter -Name $domNic.Name -NewName "GOAD_TMP_DOM"
+                        Rename-NetAdapter -Name $natNic.Name -NewName "GOAD_TMP_NAT"
+                        Rename-NetAdapter -Name "GOAD_TMP_DOM" -NewName "Ethernet"
+                        Rename-NetAdapter -Name "GOAD_TMP_NAT" -NewName "Ethernet 2"
+                        $domNic = Get-NetAdapter -Name "Ethernet"
+                        $natNic = Get-NetAdapter -Name "Ethernet 2"
+                    }
+                } elseif ($domNic.Name -ne "Ethernet") {
+                    Rename-NetAdapter -Name $domNic.Name -NewName "Ethernet"
                     $domNic = Get-NetAdapter -Name "Ethernet"
-                    $natNic = Get-NetAdapter -Name "Ethernet 2"
                 }
 
                 $hasTargetIp = Get-NetIPAddress -InterfaceIndex $domNic.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
@@ -262,12 +271,16 @@ function Invoke-Install {
 
                 Set-NetConnectionProfile -InterfaceIndex $domNic.ifIndex -NetworkCategory Private -ErrorAction SilentlyContinue
                 Set-DnsClient -InterfaceIndex $domNic.ifIndex -RegisterThisConnectionsAddress $true
-                Set-DnsClient -InterfaceIndex $natNic.ifIndex -RegisterThisConnectionsAddress $false
+                if ($natNic) {
+                    Set-DnsClient -InterfaceIndex $natNic.ifIndex -RegisterThisConnectionsAddress $false
+                }
 
                 $tempScript = Join-Path $env:TEMP "ConfigureRemotingForAnsible.ps1"
                 Set-Content -Path $tempScript -Value $ScriptBody -Encoding UTF8
                 & $tempScript -SkipNetworkProfileCheck -ForceNewSSLCert -GlobalHttpFirewallAccess
                 Remove-Item -Path $tempScript -Force -ErrorAction SilentlyContinue
+
+                if (-not $natNic) { return $true }
 
                 $ok = $false
                 for ($i = 1; $i -le 12; $i++) {
@@ -315,9 +328,81 @@ function Invoke-Install {
     Write-Host "`n[DONE] Hyper-V VMs are ready for Ansible provisioning." -ForegroundColor Green
 }
 
+function Invoke-RemoveNat {
+    Assert-Admin
+    $natSwitch = $Spec.nat_switch
+    Write-Host "`n[*] Removing Internet/NAT network adapters ('$natSwitch') to isolate the lab..." -ForegroundColor Cyan
+
+    $vmsToProcess = @()
+    $vmsToRestart = @()
+
+    # Phase 1: Stop all VMs that have a NAT adapter first so Hyper-V can cleanly reclaim static RAM
+    foreach ($vmSpec in $Spec.vms) {
+        $name = $vmSpec.name
+        $vm = Get-VM -Name $name -ErrorAction SilentlyContinue
+        if (-not $vm) {
+            Write-Host "  [!] VM '$name' does not exist, skipping." -ForegroundColor Yellow
+            continue
+        }
+
+        $natNics = @(Get-VMNetworkAdapter -VMName $name | Where-Object {
+            $_.Name -eq "NAT" -or $_.SwitchName -eq $natSwitch
+        })
+        if ($natNics.Count -eq 0) {
+            Write-Host "  [=] '$name' has no NAT adapter (already isolated)." -ForegroundColor Gray
+            continue
+        }
+
+        $vmsToProcess += $name
+        if ($vm.State -ne "Off") {
+            if ($vm.State -eq "Running") {
+                $vmsToRestart += $name
+            }
+            Write-Host "  [*] Stopping '$name' to detach NAT adapter (Hyper-V Gen 1 requirement)..." -ForegroundColor Yellow
+            Stop-VM -Name $name -Force
+        }
+    }
+
+    # Phase 2: Detach NAT adapters from all stopped VMs
+    foreach ($name in $vmsToProcess) {
+        $natNics = @(Get-VMNetworkAdapter -VMName $name | Where-Object {
+            $_.Name -eq "NAT" -or $_.SwitchName -eq $natSwitch
+        })
+        if ($natNics.Count -gt 0) {
+            $natNics | Remove-VMNetworkAdapter
+            Write-Host "  [+] Removed NAT adapter from '$name'." -ForegroundColor Green
+        }
+    }
+
+    $goadNat = Get-NetNat -Name "GOAD-NAT" -ErrorAction SilentlyContinue
+    if ($goadNat) {
+        Remove-NetNat -Name "GOAD-NAT" -Confirm:$false
+        Write-Host "  [+] Removed NetNat 'GOAD-NAT'." -ForegroundColor Green
+    }
+
+    # Phase 3: Restart VMs that were running before isolation
+    if ($vmsToRestart.Count -gt 0) {
+        Start-Sleep -Seconds 3
+        foreach ($name in $vmsToRestart) {
+            try {
+                Start-VM -Name $name -ErrorAction Stop
+                Write-Host "  [+] Restarted '$name' (isolated on internal lab switch)." -ForegroundColor Green
+                Start-Sleep -Seconds 2
+            } catch {
+                Write-Host "  [WARN] Could not restart '$name' ($($_.Exception.Message)). NAT adapter was already removed; start it later with 'start_vm' or 'start'." -ForegroundColor Yellow
+            }
+        }
+    }
+
+    Write-Host "`n[DONE] Lab VMs are now isolated from the Internet." -ForegroundColor Green
+}
+
 switch ($Action) {
     "install" {
         Invoke-Install
+    }
+    "remove_nat" {
+        Invoke-RemoveNat
     }
     "start" {
         Assert-Admin

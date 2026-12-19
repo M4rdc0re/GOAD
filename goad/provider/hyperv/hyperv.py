@@ -274,3 +274,13 @@ class HypervProvider(Provider):
 
     def destroy_vm(self, vm_name):
         return self.command.run_powershell_script(self._script_path(), ['-Action', 'destroy_vm', '-VmName', vm_name], self.path)
+
+    def remove_nat(self):
+        return self.command.run_powershell_script(self._script_path(), ['-Action', 'remove_nat'], self.path)
+
+    def post_install(self):
+        auto_remove = self.config.get_value('hyperv', 'remove_nat_after_install', fallback='true')
+        if str(auto_remove).strip().lower() in ('true', 'yes', '1'):
+            Log.info('Removing Internet/NAT adapter from Hyper-V VMs to isolate the lab')
+            return self.remove_nat()
+        return True

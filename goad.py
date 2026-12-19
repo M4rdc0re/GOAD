@@ -111,6 +111,10 @@ class Goad(cmd.Cmd):
             self.lab_manager.get_current_instance_provider().reset()
         self.do_start()
 
+    def do_remove_nat(self, arg=''):
+        if self.lab_manager.get_current_instance_provider():
+            self.lab_manager.get_current_instance_provider().remove_nat()
+
     def do_provide(self, arg=''):
         result = self.lab_manager.get_current_instance_provider().install()
         if result:
@@ -292,6 +296,7 @@ class Goad(cmd.Cmd):
         if arg == '':
             Log.error('missing extension argument')
             Log.info(f'provision_extension <extension>')
+            return False
         else:
             Log.info('start install extension')
             if self.lab_manager.current_instance is not None:
@@ -301,18 +306,22 @@ class Goad(cmd.Cmd):
                     # enable and create files
                     self.lab_manager.get_current_instance().enable_extension(extension_name)
                     # # start lab with extensions files (vagrant up / terraform plan)
-                    self.lab_manager.get_current_instance_provider().install()
+                    if not self.lab_manager.get_current_instance_provider().install():
+                        return False
                     # # provision extension
-                    self.do_provision_extension(extension_name)
+                    return self.do_provision_extension(extension_name)
                 else:
                     Log.error(f'extension {extension_name} not found abort')
+                    return False
             else:
                 Log.error('Install extension can only be run from an instance')
+                return False
 
     def do_provision_extension(self, arg):
         if arg == '':
             Log.error('missing extension argument')
             Log.info(f'provision_extension <extension>')
+            return False
         else:
             extension_name = arg
             start = time.time()
@@ -324,8 +333,10 @@ class Goad(cmd.Cmd):
                 if provision_result:
                     time_provision = time.ctime(time.time() - start)[11:19]
                     Log.info(f'Provision extension done in {time_provision}')
+                return provision_result
             else:
                 Log.error(f'extension {extension_name} not enabled in instance abort')
+                return False
 
     def do_labs(self, arg):
         show_labs_providers_table(self.lab_manager.get_labs())
@@ -354,9 +365,13 @@ class Goad(cmd.Cmd):
                     Log.info('Launch provisioning')
                     provision_result = self.do_provision_lab()
                     if provision_result:
+                        extensions_ok = True
                         for extension_name in self.lab_manager.current_settings.extensions_name:
                             Log.info(f'Start installation of extension : {extension_name}')
-                            self.do_install_extension(extension_name)
+                            if not self.do_install_extension(extension_name):
+                                extensions_ok = False
+                        if extensions_ok and self.lab_manager.get_current_instance_provider():
+                            self.lab_manager.get_current_instance_provider().post_install()
                     self.refresh_prompt()
                 else:
                     Log.error('Providing error stop')
@@ -370,9 +385,13 @@ class Goad(cmd.Cmd):
             Log.info('Launch provisioning')
             provision_result = self.do_provision_lab()
             if provision_result:
+                extensions_ok = True
                 for extension_name in self.lab_manager.current_settings.extensions_name:
                     Log.info(f'Start installation of extension : {extension_name}')
-                    self.do_install_extension(extension_name)
+                    if not self.do_install_extension(extension_name):
+                        extensions_ok = False
+                if extensions_ok and self.lab_manager.get_current_instance_provider():
+                    self.lab_manager.get_current_instance_provider().post_install()
             self.refresh_prompt()
         else:
             Log.error('Providing error stop')
@@ -525,5 +544,7 @@ if __name__ == '__main__':
                 goad.do_snapshot()
             elif args.task == 'reset':
                 goad.do_reset()
+            elif args.task == 'remove_nat':
+                goad.do_remove_nat()
             elif args.task == 'show':
                 pass

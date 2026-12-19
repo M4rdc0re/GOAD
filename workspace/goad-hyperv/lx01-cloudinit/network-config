@@ -11,6 +11,7 @@ ethernets:
   nat0:
     match:
       macaddress: "00:15:5d:57:02:32"
+    optional: true
     dhcp4: true
     dhcp4-overrides:
       use-dns: false

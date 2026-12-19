@@ -49,8 +49,9 @@ During `install`, `HypervProvider` automatically:
 1. Downloads and converts `win2019-base.vhdx` (official `StefanScherer/windows_2019` `2020.02.12` Hyper-V box, ~6 GB) if it does not yet exist in `<project>\hyperv-vms\base\`.
 2. Downloads `ubuntu-22.04-cloudimg.img` and builds `GOAD-LX01.vhdx` + `seed.iso` when `lx01` is enabled.
 3. Creates the internal switch, deploys all VMs with static RAM and 2 MAC-normalized NICs, configures WinRM/SSH, and runs all Ansible playbooks (including the anti-hang fixes on `LX01`).
+4. Automatically removes the Internet/NAT (`Default Switch`) network adapter from all VMs once provisioning (and all enabled extensions) finishes, isolating the vulnerable lab on the internal Hyper-V switch *(set `remove_nat_after_install = false` under `[hyperv]` in `~/.goad/goad.ini` to keep Internet access)*.
 
-Lifecycle commands natively supported by `hyperv` in `goad.py`: `check`, `install`, `provide`, `provision_lab`, `install_extension`, `status`, `start`, `stop`, `start_vm <key>`, `stop_vm <key>`, `snapshot`, `reset`, `destroy`, `delete`.
+Lifecycle commands natively supported by `hyperv` in `goad.py`: `check`, `install`, `provide`, `provision_lab`, `install_extension`, `status`, `start`, `stop`, `start_vm <key>`, `stop_vm <key>`, `snapshot`, `reset`, `remove_nat`, `destroy`, `delete`.
 
 > **Note on base disks:** `hyperv-vms/` is excluded from Git due to file size (`.vhdx`/`.img`/`.iso`). On a new machine they are downloaded automatically during the first `install` (or you can copy `win2019-base.vhdx` manually into `<project>\hyperv-vms\base\` to skip downloading).
 

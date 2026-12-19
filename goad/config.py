@@ -88,6 +88,7 @@ class Config:
         config.set('hyperv', 'ubuntu_base_img', f'{vm_root}\\base\\ubuntu-22.04-cloudimg.img')
         config.set('hyperv', 'win2019_box_url', 'https://app.vagrantup.com/StefanScherer/boxes/windows_2019/versions/2020.02.12/providers/hyperv.box')
         config.set('hyperv', 'nat_switch', 'Default Switch')
+        config.set('hyperv', 'remove_nat_after_install', 'true')
         config.write(cfgfile)
         cfgfile.close()
 
