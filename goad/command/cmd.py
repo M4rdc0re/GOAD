@@ -1,6 +1,8 @@
+import os
 import subprocess
 import psutil
 import sys
+from goad.goadpath import GoadPath
 from goad.log import Log
 from goad.utils import Utils
 from goad.dependencies import Dependencies
@@ -206,7 +208,15 @@ class Command:
             command += args
             Log.info('CWD: ' + Utils.get_relative_path(str(path)))
             Log.cmd(command)
-            result = subprocess.run(command, cwd=path, stderr=sys.stderr, stdout=sys.stdout, shell=True)
+            env = os.environ.copy()
+            if 'ANSIBLE_CONFIG' not in env:
+                local_cfg = os.path.join(str(path), 'ansible.cfg')
+                root_cfg = os.path.join(GoadPath.get_project_path(), 'ansible', 'ansible.cfg')
+                if os.path.isfile(local_cfg):
+                    env['ANSIBLE_CONFIG'] = local_cfg
+                elif os.path.isfile(root_cfg):
+                    env['ANSIBLE_CONFIG'] = root_cfg
+            result = subprocess.run(command, cwd=path, env=env, stderr=sys.stderr, stdout=sys.stdout, shell=True)
         except subprocess.CalledProcessError as e:
             Log.error(f"An error occurred while running the command: {e}")
             return False

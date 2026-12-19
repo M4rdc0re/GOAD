@@ -1,5 +1,5 @@
 [default]
-lx01 ansible_host=192.168.57.32 dict_key=lx01 ansible_connection=ssh ansible_user=vagrant ansible_password=vagrant ansible_become_pass=vagrant ansible_ssh_common_args='-o StrictHostKeyChecking=no'
+lx01 ansible_host=192.168.57.32 dict_key=lx01 ansible_connection=ssh ansible_user=vagrant ansible_password=vagrant ansible_become_pass=vagrant ansible_ssh_common_args='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
 
 [extensions]
 lx01
